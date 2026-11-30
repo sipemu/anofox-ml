@@ -70,6 +70,9 @@ pub enum Affinity {
     /// k-NN connectivity including the sample itself, symmetrised as
     /// `0.5·(C + Cᵀ)` (sparse).
     KNearest(usize),
+    /// `x` is the square affinity matrix itself (sklearn's
+    /// `affinity="precomputed"`; dense).
+    Precomputed,
 }
 
 /// Affinity graph entries `(i, j, w)` (both triangles).
@@ -110,6 +113,20 @@ pub fn build_affinity(x: ArrayView2<f64>, affinity: &Affinity) -> Result<Vec<(us
                 }
             }
             Ok(e)
+        }
+        Affinity::Precomputed => {
+            if x.ncols() != n {
+                return Err(RustMlError::ShapeMismatch(format!(
+                    "a precomputed affinity matrix must be square, got {n}x{}",
+                    x.ncols()
+                )));
+            }
+            if x.iter().any(|v| !v.is_finite()) {
+                return Err(RustMlError::InvalidParameter(
+                    "precomputed affinities must be finite".into(),
+                ));
+            }
+            Ok(x.indexed_iter().map(|((i, j), &w)| (i, j, w)).collect())
         }
     }
 }

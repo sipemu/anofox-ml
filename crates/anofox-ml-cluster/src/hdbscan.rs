@@ -51,6 +51,11 @@ pub struct Hdbscan {
     pub allow_single_cluster: bool,
     /// Excess-of-Mass (default) or leaf extraction.
     pub cluster_selection_method: ClusterSelectionMethod,
+    /// `Euclidean` (default) or `Precomputed`: `fit` takes a square,
+    /// symmetric distance matrix (`inf` allowed for missing distances, as
+    /// in sklearn's `metric="precomputed"`).
+    #[serde(default)]
+    pub metric: DistanceMetric,
 }
 
 impl Hdbscan {
@@ -60,7 +65,14 @@ impl Hdbscan {
             min_cluster_size,
             allow_single_cluster: false,
             cluster_selection_method: ClusterSelectionMethod::Eom,
+            metric: DistanceMetric::Euclidean,
         }
+    }
+
+    /// `Euclidean` or `Precomputed` distances.
+    pub fn with_metric(mut self, metric: DistanceMetric) -> Self {
+        self.metric = metric;
+        self
     }
 
     pub fn with_min_samples(mut self, min_samples: usize) -> Self {
@@ -129,12 +141,16 @@ fn euclid(a: &[f64], b: &[f64]) -> f64 {
         .sqrt()
 }
 
-/// Prim MST over the mutual-reachability graph, computing distances on the
-/// fly (O(n) memory; sklearn's `mst_from_data_matrix`). Returns `n - 1`
+/// Prim MST over the mutual-reachability graph, with `dist(i, j)` computed
+/// on the fly or read from a precomputed matrix (O(n) extra memory; sklearn's
+/// `mst_from_data_matrix` / `mst_from_mutual_reachability`). Returns `n - 1`
 /// edges `(u, v, weight)` in insertion order.
-fn mst_prim(x: ArrayView2<f64>, core: &[f64], n: usize) -> Vec<(usize, usize, f64)> {
-    let row = |i: usize| x.row(i).to_slice().expect("standard layout");
-    let mr = |i: usize, j: usize| euclid(row(i), row(j)).max(core[i]).max(core[j]);
+fn mst_prim(
+    dist: impl Fn(usize, usize) -> f64,
+    core: &[f64],
+    n: usize,
+) -> Vec<(usize, usize, f64)> {
+    let mr = |i: usize, j: usize| dist(i, j).max(core[i]).max(core[j]);
     let mut in_tree = vec![false; n];
     let mut min_dist = vec![f64::INFINITY; n];
     let mut source = vec![0_usize; n];
@@ -455,6 +471,9 @@ impl<F: Float> FitUnsupervised<F> for Hdbscan {
                 "min_samples >= 1, min_cluster_size >= 2".into(),
             ));
         }
+        if self.metric == DistanceMetric::Precomputed {
+            crate::util::check_precomputed_distances(x, true, true)?;
+        }
         if n == 1 {
             return Ok(FittedHdbscan {
                 labels: Array1::from_elem(1, -1.0),
@@ -468,16 +487,37 @@ impl<F: Float> FitUnsupervised<F> for Hdbscan {
         // Core distances: k-th smallest distance counting the point itself,
         // k = min_samples — identical to sklearn.
         let k = self.min_samples.min(n);
-        let index = NeighborIndex::new(
-            x,
-            DistanceMetric::Euclidean,
-            NeighborAlgorithm::Auto,
-            Some(k),
-        )?;
-        let (knn, _) = index.kneighbors(x, k)?;
-        let core: Vec<f64> = knn.column(k - 1).to_vec();
-
-        let mut edges = mst_prim(x, &core, n);
+        let mut edges = match self.metric {
+            DistanceMetric::Euclidean => {
+                let index = NeighborIndex::new(
+                    x,
+                    DistanceMetric::Euclidean,
+                    NeighborAlgorithm::Auto,
+                    Some(k),
+                )?;
+                let (knn, _) = index.kneighbors(x, k)?;
+                let core: Vec<f64> = knn.column(k - 1).to_vec();
+                let row = |i: usize| x.row(i).to_slice().expect("standard layout");
+                mst_prim(|i, j| euclid(row(i), row(j)), &core, n)
+            }
+            DistanceMetric::Precomputed => {
+                // sklearn's `np.partition(D, min_samples - 1, axis=1)`.
+                let core: Vec<f64> = x
+                    .rows()
+                    .into_iter()
+                    .map(|r| {
+                        let mut r = r.to_vec();
+                        *r.select_nth_unstable_by(k - 1, f64::total_cmp).1
+                    })
+                    .collect();
+                mst_prim(|i, j| x[[i, j]], &core, n)
+            }
+            other => {
+                return Err(RustMlError::InvalidParameter(format!(
+                    "HDBSCAN supports the Euclidean and Precomputed metrics, got {other:?}"
+                )))
+            }
+        };
         edges.sort_by(|a, b| a.2.total_cmp(&b.2)); // stable, like mergesort
         let merges = single_linkage(&edges, n);
         let rows = condense_tree(&merges, n, self.min_cluster_size);

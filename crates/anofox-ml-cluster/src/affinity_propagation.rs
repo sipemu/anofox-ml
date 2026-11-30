@@ -25,6 +25,16 @@ use anofox_ml_core::Float;
 use anofox_ml_core::{FitUnsupervised, Result, RustMlError};
 use ndarray::{Array1, Array2, ArrayView2};
 
+/// How [`AffinityPropagation`] gets its similarities (sklearn's `affinity`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum ApAffinity {
+    /// Negative squared Euclidean distances between the rows of `x`.
+    #[default]
+    Euclidean,
+    /// `fit` takes the square similarity matrix itself.
+    Precomputed,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AffinityPropagation {
     pub damping: f64,
@@ -36,6 +46,9 @@ pub struct AffinityPropagation {
     /// `affinity='precomputed_nearest_neighbors'`. Cuts memory from O(n²)
     /// to O(n·k) and per-iteration cost from O(n²) to O(n·k).
     pub n_neighbors: Option<usize>,
+    /// Euclidean (default) or precomputed similarities.
+    #[serde(default)]
+    pub affinity: ApAffinity,
 }
 
 impl AffinityPropagation {
@@ -46,7 +59,12 @@ impl AffinityPropagation {
             convergence_iter: 15,
             preference: None,
             n_neighbors: None,
+            affinity: ApAffinity::Euclidean,
         }
+    }
+    pub fn with_affinity(mut self, affinity: ApAffinity) -> Self {
+        self.affinity = affinity;
+        self
     }
     pub fn with_damping(mut self, d: f64) -> Self {
         self.damping = d;
@@ -181,6 +199,24 @@ impl<F: Float> FitUnsupervised<F> for AffinityPropagation {
         if n == 0 {
             return Err(RustMlError::EmptyInput("empty input".into()));
         }
+        if self.affinity == ApAffinity::Precomputed {
+            let (rows, cols) = x.dim();
+            if rows != cols {
+                return Err(RustMlError::ShapeMismatch(format!(
+                    "The matrix of similarities must be a square array. Got {rows}x{cols}"
+                )));
+            }
+            if x.iter().any(|v| !v.is_finite()) {
+                return Err(RustMlError::InvalidParameter(
+                    "precomputed similarities must be finite".into(),
+                ));
+            }
+            if self.n_neighbors.is_some() {
+                return Err(RustMlError::InvalidParameter(
+                    "n_neighbors (sparse k-NN similarities) needs the Euclidean affinity".into(),
+                ));
+            }
+        }
         if let Some(k) = self.n_neighbors {
             if k == 0 {
                 return Err(RustMlError::InvalidParameter(
@@ -190,33 +226,29 @@ impl<F: Float> FitUnsupervised<F> for AffinityPropagation {
             return self.fit_sparse(x, k);
         }
 
-        // Similarity matrix s_{i,k} = -||x_i - x_k||²
-        let mut s = Array2::<f64>::zeros((n, n));
-        for i in 0..n {
-            for j in 0..n {
-                let mut sd = 0.0;
-                for k in 0..x.ncols() {
-                    let d = x[[i, k]] - x[[j, k]];
-                    sd += d * d;
-                }
-                s[[i, j]] = -sd;
-            }
-        }
-        // Diagonal: preference = median of off-diagonals (sklearn default).
-        let pref = self.preference.unwrap_or_else(|| {
-            let mut offdiag = Vec::with_capacity(n * (n - 1));
-            for i in 0..n {
-                for j in 0..n {
-                    if i != j {
-                        offdiag.push(s[[i, j]]);
+        // Similarity matrix: s_{i,k} = -||x_i - x_k||², or the given one.
+        let mut s = match self.affinity {
+            ApAffinity::Precomputed => x.to_owned(),
+            ApAffinity::Euclidean => {
+                let mut s = Array2::<f64>::zeros((n, n));
+                for i in 0..n {
+                    for j in 0..n {
+                        let mut sd = 0.0;
+                        for k in 0..x.ncols() {
+                            let d = x[[i, k]] - x[[j, k]];
+                            sd += d * d;
+                        }
+                        s[[i, j]] = -sd;
                     }
                 }
+                s
             }
-            if offdiag.is_empty() {
-                return 0.0;
-            }
-            median_in_place(&mut offdiag)
-        });
+        };
+        // Diagonal: preference = median of the whole similarity matrix,
+        // diagonal included (sklearn's `np.median(affinity_matrix_)`).
+        let pref = self
+            .preference
+            .unwrap_or_else(|| median_in_place(&mut s.iter().copied().collect::<Vec<_>>()));
         for i in 0..n {
             s[[i, i]] = pref;
         }

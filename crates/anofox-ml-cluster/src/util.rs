@@ -5,7 +5,7 @@
 //! All functions assume `x` is in standard (row-major) layout; estimator
 //! entry points guarantee that via [`crate::standard_layout`].
 
-use anofox_ml_core::Float;
+use anofox_ml_core::{Float, Result, RustMlError};
 use ndarray::{s, Array1, Array2, ArrayView1, ArrayView2};
 use rand::rngs::StdRng;
 use rand::Rng;
@@ -17,6 +17,44 @@ const CHUNK: usize = 256;
 /// Squared Euclidean distance between two slices (4-accumulator pattern so
 /// the loop auto-vectorises).
 #[inline]
+/// Checks a precomputed distance matrix: square, no NaN, finite unless
+/// `allow_inf` (sklearn's HDBSCAN reads `inf` as a missing distance), and,
+/// when `symmetric`, equal to its transpose within numpy's `allclose`
+/// tolerances (`rtol = 1e-5`, `atol = 1e-8`).
+pub(crate) fn check_precomputed_distances(
+    d: ArrayView2<f64>,
+    symmetric: bool,
+    allow_inf: bool,
+) -> Result<()> {
+    let (n, m) = d.dim();
+    if n != m {
+        return Err(RustMlError::ShapeMismatch(format!(
+            "precomputed distances must be square, got {n}x{m}"
+        )));
+    }
+    if d.iter()
+        .any(|v| v.is_nan() || (!allow_inf && v.is_infinite()))
+    {
+        return Err(RustMlError::InvalidParameter(format!(
+            "precomputed distances must be {}",
+            if allow_inf { "non-NaN" } else { "finite" }
+        )));
+    }
+    if symmetric {
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let (a, b) = (d[[i, j]], d[[j, i]]);
+                if a != b && !((a - b).abs() <= 1e-8 + 1e-5 * b.abs()) {
+                    return Err(RustMlError::InvalidParameter(
+                        "precomputed distances must be symmetric".into(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn squared_euclidean<F: Float>(a: &[F], b: &[F]) -> F {
     let n = a.len();
     let chunks = n / 4;
