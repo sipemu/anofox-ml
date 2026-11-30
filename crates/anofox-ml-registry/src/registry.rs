@@ -909,6 +909,7 @@ registry! {
         config: trees::DecisionTreeClassifier = Default::default(),
         fitted: trees::FittedDecisionTreeClassifier<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.into_iter().map(|v| v as f64).collect::<Array1<f64>>()),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         feature_importances: |m| m.feature_importances(),
@@ -917,6 +918,7 @@ registry! {
         config: trees::DecisionTreeRegressor = Default::default(),
         fitted: trees::FittedDecisionTreeRegressor<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.into_iter().map(|v| v as f64).collect::<Array1<f64>>()),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
     }
@@ -925,12 +927,14 @@ registry! {
         config: trees::ExtraTreeRegressor = Default::default(),
         fitted: trees::FittedExtraTreeRegressor,
         fit: |c, x, y, w| c.fit(x, need_y(K, y)?, w),
+        apply: |m, x| m.apply(x).map(|l| l.into_iter().map(|v| v as f64).collect::<Array1<f64>>()),
         predict: |m, x| m.predict(x),
     }
     ExtraTreeClassifier {
         config: trees::ExtraTreeClassifier = Default::default(),
         fitted: trees::FittedExtraTreeClassifier,
         fit: |c, x, y, w| c.fit(x, need_y(K, y)?, w),
+        apply: |m, x| m.apply(x).map(|l| l.into_iter().map(|v| v as f64).collect::<Array1<f64>>()),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| m.predict_proba(x),
     }
@@ -945,6 +949,7 @@ registry! {
         config: ensemble::RandomForestClassifier = Default::default(),
         fitted: ensemble::FittedRandomForestClassifier<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         feature_importances: |m| m.feature_importances(),
@@ -954,6 +959,7 @@ registry! {
         config: ensemble::RandomForestRegressor = Default::default(),
         fitted: ensemble::FittedRandomForestRegressor<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
         oob_prediction: |m| m.oob_prediction(),
@@ -962,6 +968,7 @@ registry! {
         config: ensemble::ExtraTreesClassifier = Default::default(),
         fitted: ensemble::FittedExtraTreesClassifier<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| m.predict_proba(x),
         feature_importances: |m| m.feature_importances(),
@@ -970,6 +977,7 @@ registry! {
         config: ensemble::ExtraTreesRegressor = Default::default(),
         fitted: ensemble::FittedExtraTreesRegressor<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
     }
@@ -977,6 +985,7 @@ registry! {
         config: ensemble::GradientBoostingClassifier = Default::default(),
         fitted: ensemble::FittedGradientBoostingClassifier<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         decision_function: |m, x| m.decision_function(x),
@@ -990,6 +999,7 @@ registry! {
         config: ensemble::GradientBoostingRegressor = Default::default(),
         fitted: ensemble::FittedGradientBoostingRegressor<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
         staged_predict: |m, x| stages_to_columns(m.staged_predict(x)?),
@@ -1049,6 +1059,7 @@ registry! {
         config: ensemble::HistGradientBoostingClassifier = Default::default(),
         fitted: ensemble::FittedHistGradientBoostingClassifier,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         fit_with_validation: |c, x, y, w, xv, yv, wv| {
             c.fit_with_validation(x, need_y(K, y)?, w, xv, need_y(K, yv)?, wv)
         },
@@ -1065,6 +1076,7 @@ registry! {
         config: ensemble::HistGradientBoostingRegressor = Default::default(),
         fitted: ensemble::FittedHistGradientBoostingRegressor,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         fit_with_validation: |c, x, y, w, xv, yv, wv| {
             c.fit_with_validation(x, need_y(K, y)?, w, xv, need_y(K, yv)?, wv)
         },
@@ -1077,6 +1089,7 @@ registry! {
         config: ensemble::LgbmClassifier = Default::default(),
         fitted: ensemble::FittedLgbmClassifier,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| m.predict_proba(x),
         decision_function: |m, x| m.predict_raw(x),
@@ -1096,6 +1109,7 @@ registry! {
         config: ensemble::LgbmRegressor = Default::default(),
         fitted: ensemble::FittedLgbmRegressor,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
         staged_predict: |m, x| stages_to_columns(m.staged_predict(x)?),

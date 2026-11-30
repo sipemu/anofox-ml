@@ -748,6 +748,56 @@ mod boosting_surface_tests {
     }
 
     #[test]
+    fn tree_kinds_give_leaf_indices() {
+        // #274: one column per tree (stage-major for boosting); rows in the
+        // same leaf of a single tree get the same prediction.
+        let (x, ..) = data();
+        let mut kinds: Vec<(&str, &str, usize)> = SMALL
+            .iter()
+            .filter(|(k, _)| !k.starts_with("Bagging"))
+            .map(|&(k, p)| {
+                let cols = match k {
+                    k if k.starts_with("DecisionTree") => 1,
+                    k if k.starts_with("RandomForest") || k.starts_with("ExtraTrees") => 5,
+                    k if k.ends_with("Classifier") => 6 * 3, // three classes
+                    _ => 6,
+                };
+                (k, p, cols)
+            })
+            .collect();
+        kinds.push(("ExtraTreeRegressor", "{}", 1));
+        kinds.push(("ExtraTreeClassifier", "{}", 1));
+        for (kind, params, cols) in kinds {
+            let m = fitted(kind, params);
+            assert!(m.capabilities().contains(&"apply"), "{kind}");
+            let leaves = match m.apply(x.view()).unwrap() {
+                Out::A1(a) => a.insert_axis(ndarray::Axis(1)),
+                Out::A2(a) => a,
+            };
+            assert_eq!(leaves.dim(), (x.nrows(), cols), "{kind}");
+            assert!(
+                leaves.iter().all(|&v| v >= 0.0 && v.fract() == 0.0),
+                "{kind}"
+            );
+            if cols == 1 {
+                let pred = match m.predict(x.view()).unwrap() {
+                    Out::A1(a) => a,
+                    Out::A2(_) => panic!("{kind}"),
+                };
+                for i in 0..x.nrows() {
+                    for j in 0..i {
+                        if leaves[[i, 0]] == leaves[[j, 0]] {
+                            assert_eq!(pred[i], pred[j], "{kind}: rows {i}, {j}");
+                        }
+                    }
+                }
+            }
+        }
+        let ols = fitted("OlsRegressor", "{}");
+        assert!(ols.apply(x.view()).is_err());
+    }
+
+    #[test]
     fn gradient_boosting_warm_start_continues_the_fit() {
         let (x, y, labels) = data();
         for (kind, target) in [
