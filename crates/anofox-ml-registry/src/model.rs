@@ -187,6 +187,14 @@ pub trait DynModel: Send + Sync {
     fn staged_predict_proba(&self, _x: ArrayView2<f64>) -> Result<Out> {
         Err(unsupported(self.kind(), "staged_predict_proba"))
     }
+    /// Leaf index of every row of `x` in every tree (sklearn's `apply`): an
+    /// `n`-vector for a single tree, `n × trees` for a forest and
+    /// `n × (stages · trees per stage)` (stage-major) for boosting. Leaves are
+    /// numbered `0..n_leaves` per tree in pre-order, except the single
+    /// ExtraTree kinds, which give sklearn's node ids.
+    fn apply(&self, _x: ArrayView2<f64>) -> Result<Out> {
+        Err(unsupported(self.kind(), "apply"))
+    }
     /// Out-of-bag prediction of every training row (bagging and random
     /// forest regressors fitted with `oob_score`; sklearn's
     /// `oob_prediction_`). NaN for a row that was never out of bag.

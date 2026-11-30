@@ -1,6 +1,6 @@
 use anofox_ml_core::{Fit, FitWeighted, Float, Predict, Result, RustMlError};
 use anofox_ml_trees::{DecisionTreeRegressor, FittedDecisionTreeRegressor};
-use ndarray::{Array1, ArrayView1, ArrayView2, AsArray, Ix1, Ix2};
+use ndarray::{Array1, Array2, ArrayView1, ArrayView2, AsArray, Ix1, Ix2};
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
@@ -601,6 +601,28 @@ impl<F: Float> Predict<F> for FittedGradientBoostingRegressor<F> {
 }
 
 impl<F: Float> FittedGradientBoostingRegressor<F> {
+    /// Leaf index of every row of `x` in every boosting stage: an
+    /// `n × n_estimators` array (sklearn's `apply` with its trailing axis of
+    /// one dropped; leaves numbered `0..n_leaves` in pre-order rather than
+    /// by node id).
+    pub fn apply<'a>(&self, x: impl AsArray<'a, F, Ix2>) -> Result<Array2<usize>> {
+        let x: ArrayView2<F> = x.into();
+        if x.ncols() != self.n_features {
+            return Err(RustMlError::ShapeMismatch(format!(
+                "expected {} features, got {}",
+                self.n_features,
+                x.ncols()
+            )));
+        }
+        let mut out = Array2::<usize>::zeros((x.nrows(), self.trees.len()));
+        for (m, tree) in self.trees.iter().enumerate() {
+            for (i, leaf) in tree.apply(x)?.into_iter().enumerate() {
+                out[[i, m]] = leaf;
+            }
+        }
+        Ok(out)
+    }
+
     /// Predictions after each tree (sklearn's `staged_predict`); the last
     /// equals [`Predict::predict`].
     pub fn staged_predict<'a>(

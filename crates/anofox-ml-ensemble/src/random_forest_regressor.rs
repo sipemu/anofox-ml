@@ -1,6 +1,6 @@
 use anofox_ml_core::{Fit, FitWeighted, Float, Predict, Result, RustMlError};
 use anofox_ml_trees::{DecisionTreeRegressor, FittedDecisionTreeRegressor, MaxFeatures};
-use ndarray::{Array1, ArrayView1, ArrayView2, AsArray, Ix1, Ix2};
+use ndarray::{Array1, Array2, ArrayView1, ArrayView2, AsArray, Ix1, Ix2};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use rayon::prelude::*;
@@ -328,6 +328,28 @@ impl<F: Float> Predict<F> for FittedRandomForestRegressor<F> {
 }
 
 impl<F: Float> FittedRandomForestRegressor<F> {
+    /// Leaf index of every row of `x` in every tree: an
+    /// `n × n_estimators` array (sklearn's `apply`, with each tree's
+    /// leaves numbered `0..n_leaves` in pre-order rather than by node id).
+    pub fn apply<'a>(&self, x: impl AsArray<'a, F, Ix2>) -> Result<Array2<usize>> {
+        let x: ArrayView2<F> = x.into();
+        if x.ncols() != self.n_features {
+            return Err(RustMlError::ShapeMismatch(format!(
+                "expected {} features, got {}",
+                self.n_features,
+                x.ncols()
+            )));
+        }
+        let mut out = Array2::<usize>::zeros((x.nrows(), self.trees.len()));
+        for (t, forest_tree) in self.trees.iter().enumerate() {
+            let sub_x = tree_input(x, &forest_tree.feature_indices);
+            for (i, leaf) in forest_tree.tree.apply(&sub_x)?.into_iter().enumerate() {
+                out[[i, t]] = leaf;
+            }
+        }
+        Ok(out)
+    }
+
     /// Feature importances averaged across all trees and normalized to sum to 1.
     pub fn feature_importances(&self) -> Array1<F> {
         let mut importances = vec![F::zero(); self.n_features];
