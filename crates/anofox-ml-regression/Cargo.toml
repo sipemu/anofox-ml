@@ -19,6 +19,7 @@ anofox-ml-core = { workspace = true }
 anofox-ml-metrics = { workspace = true }
 anofox-ml-svm = { workspace = true }
 anofox-regression = { version = "0.12", features = ["serde"] }
+statrs = "0.18"
 faer = { workspace = true }
 rand = { workspace = true }
 ndarray = { workspace = true }

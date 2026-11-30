@@ -41,6 +41,7 @@ struct BinaryFit {
     n_iter: usize,
     converged: bool,
     summary: Option<RegressionSummary>,
+    vcov: Option<Array2<f64>>,
 }
 
 /// Multiclass strategy for `K > 2` classes (binary problems always fit a
@@ -233,6 +234,7 @@ impl LogisticRegressor {
                 n_iter: fit.n_iter,
                 converged: fit.converged,
                 summary: None,
+                vcov: None,
             });
         }
         let mut b = InnerBinomial::logistic()
@@ -261,6 +263,7 @@ impl LogisticRegressor {
             n_iter: inner.iterations,
             converged: inner.converged,
             summary,
+            vcov: crate::glm::vcov_array(inner.vcov()),
         })
     }
 }
@@ -318,7 +321,10 @@ impl Default for LogisticRegressor {
 }
 
 /// A fitted logistic regression classifier.
+// `remote = "Self"`: wrapped by `v1_compatible!` so binary-v1 files without
+// `vcov` still load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct FittedLogisticRegressor {
     classes: Vec<f64>,
     /// `(1, p)` for binary problems, `(K, p)` otherwise (sklearn's `coef_`).
@@ -333,9 +339,57 @@ pub struct FittedLogisticRegressor {
     converged: bool,
     #[serde(default)]
     summary: Option<RegressionSummary>,
+    /// Coefficient covariance of a binary fit, intercept first (with
+    /// `inference`).
+    #[serde(default)]
+    vcov: Option<Array2<f64>>,
 }
 
+crate::glm::v1_compatible!(
+    FittedLogisticRegressor,
+    10,
+    [
+        "classes",
+        "coef",
+        "intercepts",
+        "fit_intercept",
+        "multi_class",
+        "threshold",
+        "n_features",
+        "n_iter",
+        "converged",
+        "summary",
+        "vcov"
+    ]
+);
+
 impl FittedLogisticRegressor {
+    /// Confidence interval of `P(second class)` at `level` for a binary fit
+    /// with `inference`: the logistic of `η ± z·se(η)`, `(lower, upper)`.
+    pub fn predict_interval<'a>(
+        &self,
+        x: impl AsArray<'a, f64, Ix2>,
+        level: f64,
+    ) -> Result<(Array1<f64>, Array1<f64>)> {
+        let x: ArrayView2<f64> = x.into();
+        if x.ncols() != self.n_features {
+            return Err(RustMlError::ShapeMismatch(format!(
+                "expected {} features, got {}",
+                self.n_features,
+                x.ncols()
+            )));
+        }
+        let eta = x.dot(&self.coef.row(0)) + self.intercepts[0];
+        crate::glm::wald_mean_interval(
+            &eta,
+            x,
+            self.fit_intercept,
+            self.vcov.as_ref(),
+            level,
+            |e| 1.0 / (1.0 + (-e).exp()),
+        )
+    }
+
     /// Coefficients of the (binary) model, excluding the intercept. For
     /// multiclass fits this is the first class's row; see [`Self::coef`].
     pub fn coefficients(&self) -> Array1<f64> {
@@ -566,18 +620,25 @@ impl FitWeighted<f64> for LogisticRegressor {
             ));
         }
 
-        let (coef, intercepts, n_iter, converged, summary) = if k == 2 {
+        let (coef, intercepts, n_iter, converged, summary, vcov) = if k == 2 {
             let y01 = Array1::from_iter(labels.iter().map(|&l| l as f64));
             let fit = self.fit_binary(x, &y01, &w, self.inference)?;
             let coef = fit.coef.insert_axis(Axis(0));
             let b = Array1::from_elem(1, fit.intercept.unwrap_or(0.0));
-            (coef, b, fit.n_iter, fit.converged, fit.summary)
+            (coef, b, fit.n_iter, fit.converged, fit.summary, fit.vcov)
         } else {
             match self.multi_class {
                 MultiClass::Multinomial => {
                     let yk = Array1::from_iter(labels.iter().map(|&l| l as f64));
                     let fit = self.fit_softmax(x, &yk, &w)?;
-                    (fit.coef, fit.intercepts, fit.n_iter, fit.converged, None)
+                    (
+                        fit.coef,
+                        fit.intercepts,
+                        fit.n_iter,
+                        fit.converged,
+                        None,
+                        None,
+                    )
                 }
                 MultiClass::OneVsRest => {
                     let mut coef = Array2::zeros((k, p));
@@ -595,7 +656,7 @@ impl FitWeighted<f64> for LogisticRegressor {
                         it = it.max(fit.n_iter);
                         conv &= fit.converged;
                     }
-                    (coef, b, it, conv, None)
+                    (coef, b, it, conv, None, None)
                 }
             }
         };
@@ -611,6 +672,7 @@ impl FitWeighted<f64> for LogisticRegressor {
             n_iter,
             converged,
             summary,
+            vcov,
         })
     }
 }

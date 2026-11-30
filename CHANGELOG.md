@@ -6,6 +6,22 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
 
 ## [Unreleased]
 
+### GLM confidence intervals (#274, part 5b)
+
+- `predict_interval(x, level)` on `FittedPoissonRegressor`,
+  `FittedBinomialRegressor`, `FittedTweedieRegressor` (Gamma too) and binary
+  `FittedLogisticRegressor` fitted with `inference`: the Wald interval of
+  the mean, the inverse link of `η ± z·se(η)` with upstream's coefficient
+  covariance (equal to anofox-regression's
+  `predict_with_se(Response, Confidence)`). The fitted types keep that
+  covariance (`vcov`); binary-v1 files without it still load.
+- Registry: `predict_interval` (miscoverage `alpha`, `n × 2`) for
+  LogisticRegressor (the probability of the second class),
+  PoissonRegressor, BinomialRegressor, GammaRegressor and TweedieRegressor.
+- `anofox_ml_core::serde_compat` (internal): the trailing-defaults
+  deserializer for fitted types that gained fields after binary format v1,
+  moved from `anofox-ml-ensemble`.
+
 ### Registry: regression summaries and WLS (#274, part 5a)
 
 - Tested and documented: with `inference: true` the coefficient table of

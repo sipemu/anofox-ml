@@ -44,6 +44,8 @@ pub mod numpy_random;
 pub mod optim;
 pub mod persistence;
 pub mod pipeline;
+#[doc(hidden)]
+pub mod serde_compat;
 pub mod sparse;
 pub mod splitters;
 pub mod traits;

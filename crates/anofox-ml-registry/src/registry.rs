@@ -36,6 +36,14 @@ fn text_only(kind: &str) -> anofox_ml_core::RustMlError {
     ))
 }
 
+/// `(lower, upper)` as the `n × 2` array of `predict_interval`.
+fn interval_columns(lower: Array1<f64>, upper: Array1<f64>) -> Array2<f64> {
+    Array2::from_shape_fn(
+        (lower.len(), 2),
+        |(i, j)| if j == 0 { lower[i] } else { upper[i] },
+    )
+}
+
 /// Fitted form of the linear models: coefficients and intercept (enough to
 /// predict), plus the fit statistics. Aliased (`NaN`) coefficients count as
 /// 0, as in the Rust `predict`. The optional fields default when absent, so
@@ -1832,6 +1840,7 @@ registry! {
         predict_log_proba: |m, x| PredictLogProba::predict_log_proba(m, x),
         decision_function: |m, x| DecisionFunction::decision_function(m, x),
         coef: |m| m.coef().clone(),
+        predict_interval: |m, x, alpha| m.predict_interval(x, 1.0 - alpha).map(|(lo, hi)| interval_columns(lo, hi)),
     }
     LogisticRegressionCV {
         config: reg::LogisticRegressionCV = Default::default(),
@@ -1859,6 +1868,7 @@ registry! {
             Some(&off.to_owned()),
         ),
         predict_with_offset: |m, x, off| m.predict_with_offset(&x.to_owned(), &off.to_owned()),
+        predict_interval: |m, x, alpha| m.predict_interval(x, 1.0 - alpha).map(|(lo, hi)| interval_columns(lo, hi)),
     }
     BinomialRegressor {
         config: reg::BinomialRegressor = Default::default(),
@@ -1869,6 +1879,7 @@ registry! {
             c.fit_with_offset(x, need_y(K, y)?, w, Some(&off.to_owned()))
         },
         predict_with_offset: |m, x, off| m.predict_with_offset(&x.to_owned(), &off.to_owned()),
+        predict_interval: |m, x, alpha| m.predict_interval(x, 1.0 - alpha).map(|(lo, hi)| interval_columns(lo, hi)),
     }
     GammaRegressor {
         config: reg::GammaRegressor = Default::default(),
@@ -1882,6 +1893,7 @@ registry! {
             Some(&off.to_owned()),
         ),
         predict_with_offset: |m, x, off| m.predict_with_offset(&x.to_owned(), &off.to_owned()),
+        predict_interval: |m, x, alpha| m.predict_interval(x, 1.0 - alpha).map(|(lo, hi)| interval_columns(lo, hi)),
     }
     TweedieRegressor {
         config: reg::TweedieRegressor = reg::TweedieRegressor::new(0.0),
@@ -1895,6 +1907,7 @@ registry! {
             Some(&off.to_owned()),
         ),
         predict_with_offset: |m, x, off| m.predict_with_offset(&x.to_owned(), &off.to_owned()),
+        predict_interval: |m, x, alpha| m.predict_interval(x, 1.0 - alpha).map(|(lo, hi)| interval_columns(lo, hi)),
     }
     BayesianRidge {
         config: reg::BayesianRidge = Default::default(),

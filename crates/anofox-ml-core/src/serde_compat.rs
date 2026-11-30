@@ -3,7 +3,7 @@
 //!
 //! Format v2 (MessagePack with field names) fills a missing field from its
 //! `#[serde(default)]`, but a positional reader fails at the end of input
-//! instead. A type derives `serde(remote = "Self")`, implements [`Remote`]
+//! instead. Used by the fitted types of the other crates; not a public API. A type derives `serde(remote = "Self")`, implements [`Remote`]
 //! with its derived deserializer, and deserializes through
 //! [`with_trailing_defaults`], which ends the sequence after the fields
 //! every v1 file has once the input runs out (as `FittedLgbmClassifier`
@@ -14,7 +14,7 @@ use serde::de::{DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::marker::PhantomData;
 
 /// The derived (`remote = "Self"`) deserializer of a type.
-pub(crate) trait Remote<'de>: Sized {
+pub trait Remote<'de>: Sized {
     fn derived<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error>;
 }
 
@@ -69,7 +69,7 @@ impl<'de, T: Remote<'de>> Visitor<'de> for CompatVisitor<T> {
 
 /// Deserialize `T` (struct `name` with `fields`), accepting v1 files that
 /// stop after the first `v1_fields` fields.
-pub(crate) fn with_trailing_defaults<'de, T: Remote<'de>, D: Deserializer<'de>>(
+pub fn with_trailing_defaults<'de, T: Remote<'de>, D: Deserializer<'de>>(
     d: D,
     name: &'static str,
     fields: &'static [&'static str],
