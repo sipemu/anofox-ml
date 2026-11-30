@@ -6,6 +6,22 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-30
+
+Registry methods for the DuckDB extension (#274), all of them:
+- staged probabilities and decision functions, out-of-bag results;
+- leaf indices (`apply`);
+- Gaussian process covariance and posterior draws, and log marginal
+  likelihoods;
+- BIC / AIC, perplexity and `sample`;
+- radius neighbours and feature names;
+- GLM confidence intervals.
+
+The clusterers take precomputed distance matrices (#276). `learning_curve`
+sizes match scikit-learn (#275). LightGBM gains `boost_from_average` (#295).
+**Breaking:** PerpetualRegressor predicts the mean for its log-link
+objectives (#293).
+
 ### LightGBM: boost_from_average (#295)
 
 - `LgbmRegressor::boost_from_average` (registry parameter, Python
