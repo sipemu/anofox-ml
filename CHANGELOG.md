@@ -6,6 +6,15 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
 
 ## [Unreleased]
 
+### Registry: regression summaries and WLS (#274, part 5a)
+
+- Tested and documented: with `inference: true` the coefficient table of
+  OlsRegressor (also weighted), LogisticRegressor, PoissonRegressor,
+  GammaRegressor and TweedieRegressor is in the fitted JSON's `summary` and
+  survives `to_bytes` / `load`. WLS is OlsRegressor with `sample_weight`
+  (summary and `predict_interval` from the WLS fit), so it gets no kind of
+  its own.
+
 ### Registry: staged probabilities, decision functions, out-of-bag results (#274, part 1)
 
 - `DynModel::staged_predict_proba` and `staged_decision_function` for

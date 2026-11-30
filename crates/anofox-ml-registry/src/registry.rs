@@ -1721,6 +1721,10 @@ registry! {
     }
 
     // ------------------------------------------------------ regression
+    // With `sample_weight` this is weighted least squares (anofox's
+    // `WlsRegressor`): the coefficient table (`inference: true`, in the
+    // fitted JSON's `summary`) and `predict_interval` come from the WLS
+    // fit, so there is no separate WLS kind.
     OlsRegressor {
         config: reg::OlsRegressor = Default::default(),
         fitted: LinearFit,
