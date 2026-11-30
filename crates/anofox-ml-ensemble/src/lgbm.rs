@@ -6808,6 +6808,38 @@ impl FittedLgbmClassifier {
         &self,
         x: impl AsArray<'a, f64, Ix2>,
     ) -> Result<impl Iterator<Item = Array2<f64>> + '_> {
+        let binary = self.classes.len() == 2;
+        Ok(self.staged_decision_function(x)?.map(move |raw| {
+            let n = raw.nrows();
+            if binary {
+                Array2::from_shape_fn((n, 2), |(i, c)| {
+                    let p1 = 1.0 / (1.0 + (-raw[[i, 0]]).exp());
+                    if c == 1 {
+                        p1
+                    } else {
+                        1.0 - p1
+                    }
+                })
+            } else {
+                let mut proba = Array2::zeros(raw.raw_dim());
+                for i in 0..n {
+                    let row = raw.row(i).to_vec();
+                    let out = proba.row_mut(i).into_slice().unwrap();
+                    multiclass_proba(&row, self.multiclass_ova, out);
+                }
+                proba
+            }
+        }))
+    }
+
+    /// Raw scores after each boosting iteration (sklearn's
+    /// `staged_decision_function`): one column for two classes, one per
+    /// class otherwise; the last stage equals
+    /// [`predict_raw`](Self::predict_raw).
+    pub fn staged_decision_function<'a>(
+        &self,
+        x: impl AsArray<'a, f64, Ix2>,
+    ) -> Result<impl Iterator<Item = Array2<f64>> + '_> {
         let x: ArrayView2<f64> = x.into();
         if x.ncols() != self.n_features {
             return Err(RustMlError::ShapeMismatch(format!(
@@ -6818,35 +6850,16 @@ impl FittedLgbmClassifier {
         }
         let binned = bin_matrix(x, &self.bins);
         let n = x.nrows();
-        let binary = self.classes.len() == 2;
-        let n_sets = if binary { 1 } else { self.tree_sets.len() };
-        let mut scores: Vec<Vec<f64>> = (0..n_sets).map(|c| vec![self.baselines[c]; n]).collect();
+        let n_sets = self.tree_sets.len();
+        let mut scores = Array2::from_shape_fn((n, n_sets), |(_, c)| self.baselines[c]);
         Ok((0..self.n_estimators()).map(move |stage| {
-            for (c, s) in scores.iter_mut().enumerate() {
+            for c in 0..n_sets {
                 let tree = &self.tree_sets[c][stage];
-                for (i, v) in s.iter_mut().enumerate() {
-                    *v += self.learning_rate * tree.predict_bins(row_of(&binned, i));
-                }
-            }
-            if binary {
-                Array2::from_shape_fn((n, 2), |(i, c)| {
-                    let p1 = 1.0 / (1.0 + (-scores[0][i]).exp());
-                    if c == 1 {
-                        p1
-                    } else {
-                        1.0 - p1
-                    }
-                })
-            } else {
-                let mut proba = Array2::zeros((n, n_sets));
-                let mut row = vec![0.0; n_sets];
                 for i in 0..n {
-                    row.iter_mut().zip(&scores).for_each(|(r, s)| *r = s[i]);
-                    let out = proba.row_mut(i).into_slice().unwrap();
-                    multiclass_proba(&row, self.multiclass_ova, out);
+                    scores[[i, c]] += self.learning_rate * tree.predict_bins(row_of(&binned, i));
                 }
-                proba
             }
+            scores.clone()
         }))
     }
 

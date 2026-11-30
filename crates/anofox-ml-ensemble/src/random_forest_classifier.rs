@@ -126,13 +126,49 @@ struct ForestTree<F: Float> {
 }
 
 /// Fitted random forest classifier.
+// `remote = "Self"`: the derived (de)serializers become inherent functions,
+// wrapped below so binary-v1 (positional bincode) files without the
+// trailing out-of-bag field still load.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(remote = "Self")]
 #[serde(bound(deserialize = "F: serde::de::DeserializeOwned"))]
 pub struct FittedRandomForestClassifier<F: Float> {
     trees: Vec<ForestTree<F>>,
     n_features: usize,
     /// OOB accuracy score (only set when oob_score=true).
     oob_score_value: Option<f64>,
+    /// Averaged OOB class probabilities per training row (NaN rows for a
+    /// row in every bootstrap sample; only set when oob_score=true).
+    #[serde(default)]
+    oob_decision_function: Option<Array2<f64>>,
+}
+
+impl<F: Float + serde::Serialize> serde::Serialize for FittedRandomForestClassifier<F> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        FittedRandomForestClassifier::serialize(self, s)
+    }
+}
+
+impl<'de, F: Float + serde::de::DeserializeOwned> crate::serde_compat::Remote<'de>
+    for FittedRandomForestClassifier<F>
+{
+    fn derived<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        FittedRandomForestClassifier::deserialize(d)
+    }
+}
+
+impl<'de, F: Float + serde::de::DeserializeOwned> serde::Deserialize<'de>
+    for FittedRandomForestClassifier<F>
+{
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        const FIELDS: &[&str] = &[
+            "trees",
+            "n_features",
+            "oob_score_value",
+            "oob_decision_function",
+        ];
+        crate::serde_compat::with_trailing_defaults(d, "FittedRandomForestClassifier", FIELDS, 3)
+    }
 }
 
 impl<F: Float> Fit<F> for RandomForestClassifier {
@@ -260,12 +296,15 @@ impl RandomForestClassifier {
             trees,
             n_features,
             oob_score_value: None,
+            oob_decision_function: None,
         };
 
         // Compute OOB score if requested
         if self.oob_score && self.bootstrap {
-            fitted.oob_score_value =
+            let (score, decision) =
                 compute_oob_score_classification(&fitted, x, y, &all_row_indices)?;
+            fitted.oob_score_value = score;
+            fitted.oob_decision_function = Some(decision);
         }
 
         Ok(fitted)
@@ -379,6 +418,15 @@ impl<F: Float> FittedRandomForestClassifier<F> {
         self.oob_score_value
     }
 
+    /// Averaged out-of-bag class probabilities of every training row,
+    /// columns in [`classes`](Self::classes) order (sklearn's
+    /// `oob_decision_function_`; a NaN row for a row that was in every
+    /// bootstrap sample). Only available when `oob_score=true` and
+    /// `bootstrap=true`.
+    pub fn oob_decision_function(&self) -> Option<&Array2<f64>> {
+        self.oob_decision_function.as_ref()
+    }
+
     /// Compute classification accuracy on the given data.
     pub fn score<'a, 'b>(
         &self,
@@ -415,7 +463,7 @@ fn compute_oob_score_classification<F: Float>(
     x: ArrayView2<F>,
     y: ArrayView1<F>,
     bootstrap_indices: &[Vec<usize>],
-) -> Result<Option<f64>> {
+) -> Result<(Option<f64>, Array2<f64>)> {
     let n_samples = x.nrows();
     let classes = forest.classes();
     let mut oob_proba = Array2::<F>::zeros((n_samples, classes.len()));
@@ -453,11 +501,15 @@ fn compute_oob_score_classification<F: Float>(
         evaluated += 1;
     }
 
-    Ok(if evaluated > 0 {
-        Some(correct as f64 / evaluated as f64)
-    } else {
-        None
-    })
+    let decision = Array2::from_shape_fn(oob_proba.raw_dim(), |(i, c)| {
+        if oob_counts[i] > 0 {
+            oob_proba[[i, c]].to_f64().unwrap() / oob_counts[i] as f64
+        } else {
+            f64::NAN
+        }
+    });
+    let score = (evaluated > 0).then(|| correct as f64 / evaluated as f64);
+    Ok((score, decision))
 }
 
 #[cfg(test)]

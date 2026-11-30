@@ -33,6 +33,13 @@ pub(crate) fn unsupported(kind: &str, method: &str) -> RustMlError {
     RustMlError::InvalidParameter(format!("{kind} does not support {method}"))
 }
 
+/// Error for out-of-bag results of a model fitted without `oob_score`.
+pub(crate) fn no_oob(kind: &str) -> RustMlError {
+    RustMlError::InvalidParameter(format!(
+        "{kind} has no out-of-bag results; fit it with oob_score = true (and bootstrap)"
+    ))
+}
+
 pub(crate) fn not_fitted(kind: &str) -> RustMlError {
     RustMlError::NotFitted(format!("{kind} is not fitted; call fit first"))
 }
@@ -136,6 +143,32 @@ pub trait DynModel: Send + Sync {
     /// `staged_predict`; classes for classifiers).
     fn staged_predict(&self, _x: ArrayView2<f64>) -> Result<Out> {
         Err(unsupported(self.kind(), "staged_predict"))
+    }
+    /// Class probabilities after each boosting stage: an
+    /// `n × (stages · classes)` array, stage-major (column `k · classes + c`
+    /// is class `c` after the first `k + 1` stages; sklearn's
+    /// `staged_predict_proba`).
+    fn staged_predict_proba(&self, _x: ArrayView2<f64>) -> Result<Out> {
+        Err(unsupported(self.kind(), "staged_predict_proba"))
+    }
+    /// Out-of-bag prediction of every training row (bagging and random
+    /// forest regressors fitted with `oob_score`; sklearn's
+    /// `oob_prediction_`). NaN for a row that was never out of bag.
+    fn oob_prediction(&self) -> Result<Out> {
+        Err(unsupported(self.kind(), "oob_prediction"))
+    }
+    /// Out-of-bag class probabilities of every training row, `n × classes`
+    /// (bagging and random forest classifiers fitted with `oob_score`;
+    /// sklearn's `oob_decision_function_`). A NaN row for a row that was
+    /// never out of bag.
+    fn oob_decision_function(&self) -> Result<Out> {
+        Err(unsupported(self.kind(), "oob_decision_function"))
+    }
+    /// Raw scores after each boosting stage, laid out as
+    /// [`DynModel::staged_predict_proba`] with one column per stage for two
+    /// classes (sklearn's `staged_decision_function`).
+    fn staged_decision_function(&self, _x: ArrayView2<f64>) -> Result<Out> {
+        Err(unsupported(self.kind(), "staged_decision_function"))
     }
     /// Continue training the fitted model on `(x, y)` up to the configured
     /// number of stages (sklearn's `warm_start=True` refit; raise
@@ -304,6 +337,17 @@ pub(crate) fn stages_to_columns(stages: impl Iterator<Item = Array1<f64>>) -> Re
     let n = stages.first().map_or(0, |s| s.len());
     Ok(Array2::from_shape_fn((n, stages.len()), |(i, k)| {
         stages[k][i]
+    }))
+}
+
+/// Stack per-stage `n × c` arrays side by side, stage-major: an
+/// `n × (stages · c)` array whose column `k · c + j` is column `j` of stage
+/// `k`.
+pub(crate) fn stages_to_blocks(stages: impl Iterator<Item = Array2<f64>>) -> Result<Array2<f64>> {
+    let stages: Vec<Array2<f64>> = stages.collect();
+    let (n, c) = stages.first().map_or((0, 0), |s| s.dim());
+    Ok(Array2::from_shape_fn((n, stages.len() * c), |(i, col)| {
+        stages[col / c][[i, col % c]]
     }))
 }
 
@@ -786,6 +830,20 @@ macro_rules! registry {
         ) -> anofox_ml_core::Result<$crate::model::Out> {
             let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
             Ok($crate::model::Out::from($body?))
+        }
+    };
+    (@cap $kind:ident, oob_prediction, $m:ident, $body:expr) => {
+        fn oob_prediction(&self) -> anofox_ml_core::Result<$crate::model::Out> {
+            let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
+            let out = $body.ok_or_else(|| $crate::model::no_oob(stringify!($kind)))?;
+            Ok($crate::model::Out::from(out.to_owned()))
+        }
+    };
+    (@cap $kind:ident, oob_decision_function, $m:ident, $body:expr) => {
+        fn oob_decision_function(&self) -> anofox_ml_core::Result<$crate::model::Out> {
+            let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
+            let out = $body.ok_or_else(|| $crate::model::no_oob(stringify!($kind)))?;
+            Ok($crate::model::Out::from(out.to_owned()))
         }
     };
     (@cap $kind:ident, embedding, $m:ident, $body:expr) => {
