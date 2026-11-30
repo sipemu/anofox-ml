@@ -748,6 +748,68 @@ mod boosting_surface_tests {
     }
 
     #[test]
+    fn gp_density_and_topic_methods() {
+        // #274: predict_cov / sample_y / log marginal likelihood, bic / aic,
+        // perplexity and sample, each checked against what defines it.
+        let (x, y, labels) = data();
+        let xs = x.slice(ndarray::s![..20, ..]).to_owned();
+        let ys = y.slice(ndarray::s![..20]).to_owned();
+        let mut gp = super::make("GaussianProcessRegressor", &json!({})).unwrap();
+        gp.fit(xs.view(), Some(ys.view()), None).unwrap();
+        let cov = a2(gp.predict_cov(xs.view()).unwrap());
+        assert_eq!(cov.dim(), (20, 20));
+        // The diagonal of the covariance is predict_std squared.
+        let std = a1(gp.predict_std(xs.view()).unwrap());
+        for i in 0..20 {
+            assert!((cov[[i, i]].max(0.0).sqrt() - std[i]).abs() < 1e-8, "{i}");
+        }
+        let draws = a2(gp.sample_y(xs.view(), 3, 7).unwrap());
+        assert_eq!(draws.dim(), (20, 3));
+        assert_eq!(draws, a2(gp.sample_y(xs.view(), 3, 7).unwrap()));
+        assert!(gp.log_marginal_likelihood_value().unwrap().is_finite());
+
+        let mut gpc = super::make("GaussianProcessClassifier", &json!({})).unwrap();
+        let ls = labels.slice(ndarray::s![..20]).to_owned();
+        gpc.fit(xs.view(), Some(ls.view()), None).unwrap();
+        assert!(gpc.log_marginal_likelihood_value().unwrap().is_finite());
+
+        let mut gmm = super::make("GaussianMixture", &json!({ "n_components": 2 })).unwrap();
+        gmm.fit(x.view(), None, None).unwrap();
+        let (bic, aic) = (gmm.bic(x.view()).unwrap(), gmm.aic(x.view()).unwrap());
+        let ll: f64 = a1(gmm.score_samples(x.view()).unwrap()).sum();
+        let n = x.nrows() as f64;
+        // 2 components x (4 means + 10 covariance terms) + 1 weight = 29.
+        assert!((bic - (-2.0 * ll + 29.0 * n.ln())).abs() < 1e-8, "{bic}");
+        assert!((aic - (-2.0 * ll + 2.0 * 29.0)).abs() < 1e-8, "{aic}");
+        let pts = a2(gmm.sample(50, 1).unwrap());
+        assert_eq!(pts.dim(), (50, 4));
+        assert_eq!(pts, a2(gmm.sample(50, 1).unwrap()));
+        // The draws have the mixture's mean (the training data's mean, which
+        // EM preserves).
+        let many = a2(gmm.sample(4000, 2).unwrap());
+        let (got, want) = (
+            many.mean_axis(ndarray::Axis(0)).unwrap(),
+            x.mean_axis(ndarray::Axis(0)).unwrap(),
+        );
+        for (g, w) in got.iter().zip(&want) {
+            assert!((g - w).abs() < 0.06, "sample mean {got} vs {want}");
+        }
+
+        let mut kde = super::make("KernelDensity", &json!({})).unwrap();
+        kde.fit(x.view(), None, None).unwrap();
+        assert_eq!(a2(kde.sample(10, 3).unwrap()).dim(), (10, 4));
+
+        let counts = x.mapv(|v| (3.0 * v.abs()).round());
+        let mut lda =
+            super::make("LatentDirichletAllocation", &json!({ "n_components": 2 })).unwrap();
+        lda.fit(counts.view(), None, None).unwrap();
+        assert!(lda.perplexity(counts.view()).unwrap() > 1.0);
+
+        let ols = fitted("OlsRegressor", "{}");
+        assert!(ols.sample(3, 0).is_err() && ols.bic(x.view()).is_err());
+    }
+
+    #[test]
     fn tree_kinds_give_leaf_indices() {
         // #274: one column per tree (stage-major for boosting); rows in the
         // same leaf of a single tree get the same prediction.
