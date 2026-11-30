@@ -126,7 +126,11 @@ struct ForestTree<F: Float> {
 }
 
 /// Fitted random forest classifier.
+// `remote = "Self"`: the derived (de)serializers become inherent functions,
+// wrapped below so binary-v1 (positional bincode) files without the
+// trailing out-of-bag field still load.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(remote = "Self")]
 #[serde(bound(deserialize = "F: serde::de::DeserializeOwned"))]
 pub struct FittedRandomForestClassifier<F: Float> {
     trees: Vec<ForestTree<F>>,
@@ -137,6 +141,34 @@ pub struct FittedRandomForestClassifier<F: Float> {
     /// row in every bootstrap sample; only set when oob_score=true).
     #[serde(default)]
     oob_decision_function: Option<Array2<f64>>,
+}
+
+impl<F: Float + serde::Serialize> serde::Serialize for FittedRandomForestClassifier<F> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        FittedRandomForestClassifier::serialize(self, s)
+    }
+}
+
+impl<'de, F: Float + serde::de::DeserializeOwned> crate::serde_compat::Remote<'de>
+    for FittedRandomForestClassifier<F>
+{
+    fn derived<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        FittedRandomForestClassifier::deserialize(d)
+    }
+}
+
+impl<'de, F: Float + serde::de::DeserializeOwned> serde::Deserialize<'de>
+    for FittedRandomForestClassifier<F>
+{
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        const FIELDS: &[&str] = &[
+            "trees",
+            "n_features",
+            "oob_score_value",
+            "oob_decision_function",
+        ];
+        crate::serde_compat::with_trailing_defaults(d, "FittedRandomForestClassifier", FIELDS, 3)
+    }
 }
 
 impl<F: Float> Fit<F> for RandomForestClassifier {
