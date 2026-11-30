@@ -1218,6 +1218,7 @@ registry! {
         fitted: ensemble::FittedPerpetualRegressor,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
+        feature_importances: |m| m.feature_importances(),
     }
     #[cfg(feature = "perpetual")]
     PerpetualClassifier {
@@ -1226,6 +1227,7 @@ registry! {
         fit: |c, x, y, w| wsup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
+        feature_importances: |m| m.feature_importances(),
     }
     IsolationForest {
         config: ensemble::IsolationForest = Default::default(),
