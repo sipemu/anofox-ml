@@ -6,6 +6,15 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
 
 ## [Unreleased]
 
+### Registry: regression summaries and WLS (#274, part 5a)
+
+- Tested and documented: with `inference: true` the coefficient table of
+  OlsRegressor (also weighted), LogisticRegressor, PoissonRegressor,
+  GammaRegressor and TweedieRegressor is in the fitted JSON's `summary` and
+  survives `to_bytes` / `load`. WLS is OlsRegressor with `sample_weight`
+  (summary and `predict_interval` from the WLS fit), so it gets no kind of
+  its own.
+
 ### Registry: radius neighbours and feature names (#274, part 4)
 
 - `DynModel::radius_neighbors(x, radius)` for NearestNeighbors,

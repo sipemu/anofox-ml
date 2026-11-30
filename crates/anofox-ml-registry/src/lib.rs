@@ -995,6 +995,61 @@ mod boosting_surface_tests {
     }
 
     #[test]
+    fn regression_summaries_survive_the_registry() {
+        // #274: with inference, the coefficient table is in the fitted JSON
+        // and survives to_bytes / load, for OLS (weighted: WLS), logistic
+        // and the GLMs.
+        let (x, y, labels) = data();
+        let counts = y.mapv(|v| (2.0 * v.abs()).round());
+        let positive = y.mapv(|v| v.abs() + 0.5);
+        let binary = labels.mapv(|v| f64::from(v > 0.0));
+        let w = Array1::from_shape_fn(x.nrows(), |i| 1.0 + (i % 3) as f64);
+        for (kind, target, weights) in [
+            ("OlsRegressor", &y, Some(&w)),
+            ("LogisticRegressor", &binary, None),
+            ("PoissonRegressor", &counts, None),
+            ("GammaRegressor", &positive, None),
+            ("TweedieRegressor", &positive, None),
+        ] {
+            // GammaRegressor wraps a Tweedie config, which an override
+            // replaces whole: start from the default one.
+            let params = if kind == "GammaRegressor" {
+                let mut inner =
+                    super::make(kind, &json!({})).unwrap().params().unwrap()["inner"].clone();
+                inner["inference"] = json!(true);
+                json!({ "inner": inner })
+            } else {
+                json!({ "inference": true })
+            };
+            let mut m = super::make(kind, &params).unwrap();
+            m.fit(x.view(), Some(target.view()), weights.map(|w| w.view()))
+                .unwrap_or_else(|e| panic!("{kind}: {e}"));
+            let summary = |m: &dyn super::DynModel| {
+                let v: serde_json::Value = serde_json::from_str(&m.fitted_json().unwrap()).unwrap();
+                let s = v
+                    .get("summary")
+                    .or_else(|| v.get("fit").and_then(|f| f.get("summary")));
+                s.cloned().unwrap_or(serde_json::Value::Null)
+            };
+            let table = summary(m.as_ref());
+            assert!(
+                table["std_errors"]["data"]
+                    .as_array()
+                    .is_some_and(|a| a.len() == 4),
+                "{kind}: {table}"
+            );
+            let loaded = super::load(kind, &m.to_bytes().unwrap()).unwrap();
+            assert_eq!(summary(loaded.as_ref()), table, "{kind}");
+            if kind == "OlsRegressor" {
+                // Weighted OLS is WLS: its prediction intervals too.
+                let iv = a2(m.predict_interval(x.view(), 0.1).unwrap());
+                assert_eq!(iv.dim(), (x.nrows(), 2));
+                assert!(iv.rows().into_iter().all(|r| r[0] <= r[1]));
+            }
+        }
+    }
+
+    #[test]
     fn gradient_boosting_warm_start_continues_the_fit() {
         let (x, y, labels) = data();
         for (kind, target) in [
