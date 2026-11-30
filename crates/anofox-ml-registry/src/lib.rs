@@ -651,6 +651,103 @@ mod boosting_surface_tests {
     }
 
     #[test]
+    fn boosting_classifiers_give_staged_proba_and_decision() {
+        // #274: stage-major blocks whose last block is predict_proba /
+        // decision_function, for three classes and for two.
+        let (x, _, labels) = data();
+        let binary = labels.mapv(|v| f64::from(v > 0.0));
+        for (kind, params) in [
+            ("GradientBoostingClassifier", json!({ "n_estimators": 6 })),
+            (
+                "HistGradientBoostingClassifier",
+                json!({ "n_estimators": 6 }),
+            ),
+            (
+                "LgbmClassifier",
+                json!({ "n_estimators": 6, "min_child_samples": 5 }),
+            ),
+        ] {
+            for (target, n_classes) in [(&labels, 3), (&binary, 2)] {
+                let mut m = super::make(kind, &params).unwrap();
+                m.fit(x.view(), Some(target.view()), None).unwrap();
+                for cap in ["staged_predict_proba", "staged_decision_function"] {
+                    assert!(m.capabilities().contains(&cap), "{kind} {cap}");
+                }
+                let proba = a2(m.staged_predict_proba(x.view()).unwrap());
+                assert_eq!(proba.dim(), (x.nrows(), 6 * n_classes), "{kind}");
+                let last = proba.slice(ndarray::s![.., 5 * n_classes..]).to_owned();
+                let want = a2(m.predict_proba(x.view()).unwrap());
+                let close = |a: &Array2<f64>, b: &Array2<f64>| {
+                    a.dim() == b.dim() && a.iter().zip(b).all(|(u, v)| (u - v).abs() < 1e-12)
+                };
+                assert!(close(&last, &want), "{kind} proba");
+
+                let dec_cols = if n_classes == 2 { 1 } else { n_classes };
+                let dec = a2(m.staged_decision_function(x.view()).unwrap());
+                assert_eq!(dec.dim(), (x.nrows(), 6 * dec_cols), "{kind}");
+                let last = dec.slice(ndarray::s![.., 5 * dec_cols..]).to_owned();
+                let want = a2(m.decision_function(x.view()).unwrap());
+                assert!(close(&last, &want), "{kind} decision");
+            }
+        }
+        let reg = fitted("GradientBoostingRegressor", r#"{"n_estimators": 3}"#);
+        assert!(reg.staged_predict_proba(x.view()).is_err());
+        assert!(reg.staged_decision_function(x.view()).is_err());
+    }
+
+    #[test]
+    fn bagging_and_forests_give_oob_results() {
+        // #274: one row per training row; an error without oob_score.
+        let (x, y, labels) = data();
+        for (kind, extra) in [
+            ("RandomForestRegressor", json!({ "n_estimators": 8 })),
+            ("BaggingRegressor", json!({ "n_estimators": 8 })),
+            ("RandomForestClassifier", json!({ "n_estimators": 8 })),
+            ("BaggingClassifier", json!({ "n_estimators": 8 })),
+        ] {
+            let classifier = kind.ends_with("Classifier");
+            let target = if classifier { &labels } else { &y };
+            let cap = if classifier {
+                "oob_decision_function"
+            } else {
+                "oob_prediction"
+            };
+            let get = |m: &dyn super::DynModel| {
+                if classifier {
+                    m.oob_decision_function()
+                } else {
+                    m.oob_prediction()
+                }
+            };
+            let mut plain = super::make(kind, &extra).unwrap();
+            assert!(plain.capabilities().contains(&cap), "{kind}");
+            plain.fit(x.view(), Some(target.view()), None).unwrap();
+            assert!(get(plain.as_ref()).is_err(), "{kind} without oob_score");
+
+            let mut params = extra.clone();
+            params["oob_score"] = json!(true);
+            let mut m = super::make(kind, &params).unwrap();
+            m.fit(x.view(), Some(target.view()), None).unwrap();
+            let rows = match get(m.as_ref()).unwrap() {
+                Out::A1(a) => a.len(),
+                Out::A2(a) => {
+                    assert_eq!(a.ncols(), 3, "{kind}: one column per class");
+                    // Averaged probabilities: rows sum to 1 where defined.
+                    for r in a.rows() {
+                        let s: f64 = r.sum();
+                        assert!(s.is_nan() || (s - 1.0).abs() < 1e-9, "{kind}: {s}");
+                    }
+                    a.nrows()
+                }
+            };
+            assert_eq!(rows, x.nrows(), "{kind}");
+            // The fitted results survive the registry round trip.
+            let loaded = super::load(kind, &m.to_bytes().unwrap()).unwrap();
+            assert!(get(loaded.as_ref()).is_ok(), "{kind}");
+        }
+    }
+
+    #[test]
     fn gradient_boosting_warm_start_continues_the_fit() {
         let (x, y, labels) = data();
         for (kind, target) in [

@@ -123,6 +123,10 @@ pub struct FittedRandomForestRegressor<F: Float> {
     n_features: usize,
     /// OOB R² score (only set when oob_score=true).
     oob_score_value: Option<f64>,
+    /// OOB prediction per training row (NaN for a row in every bootstrap
+    /// sample; only set when oob_score=true).
+    #[serde(default)]
+    oob_prediction: Option<Array1<f64>>,
 }
 
 impl<F: Float> Fit<F> for RandomForestRegressor {
@@ -241,16 +245,19 @@ impl RandomForestRegressor {
             .collect();
         let trees = trees?;
 
-        let oob_score_value = if self.oob_score && self.bootstrap {
-            compute_oob_score_regression(&trees, x, y, n_samples, &all_row_indices)?
+        let (oob_score_value, oob_prediction) = if self.oob_score && self.bootstrap {
+            let (score, pred) =
+                compute_oob_score_regression(&trees, x, y, n_samples, &all_row_indices)?;
+            (score, Some(pred))
         } else {
-            None
+            (None, None)
         };
 
         Ok(FittedRandomForestRegressor {
             trees,
             n_features,
             oob_score_value,
+            oob_prediction,
         })
     }
 }
@@ -325,6 +332,13 @@ impl<F: Float> FittedRandomForestRegressor<F> {
         self.oob_score_value
     }
 
+    /// Out-of-bag prediction of every training row (sklearn's
+    /// `oob_prediction_`; NaN for a row that was in every bootstrap sample).
+    /// Only available when `oob_score=true` and `bootstrap=true`.
+    pub fn oob_prediction(&self) -> Option<&Array1<f64>> {
+        self.oob_prediction.as_ref()
+    }
+
     /// Compute R² score on the given data.
     pub fn score<'a, 'b>(
         &self,
@@ -353,14 +367,15 @@ impl<F: Float> FittedRandomForestRegressor<F> {
     }
 }
 
-/// Compute OOB R² score for regression.
+/// OOB R² score and per-row OOB predictions (NaN where a row was never
+/// out of bag) for regression.
 fn compute_oob_score_regression<F: Float>(
     trees: &[ForestTree<F>],
     x: ArrayView2<F>,
     y: ArrayView1<F>,
     n_samples: usize,
     bootstrap_indices: &[Vec<usize>],
-) -> Result<Option<f64>> {
+) -> Result<(Option<f64>, Array1<f64>)> {
     let mut oob_preds = vec![0.0f64; n_samples];
     let mut oob_counts = vec![0usize; n_samples];
 
@@ -395,8 +410,15 @@ fn compute_oob_score_regression<F: Float>(
         }
     }
 
+    let pred = Array1::from_shape_fn(n_samples, |i| {
+        if oob_counts[i] > 0 {
+            oob_preds[i]
+        } else {
+            f64::NAN
+        }
+    });
     if n_eval == 0 {
-        return Ok(None);
+        return Ok((None, pred));
     }
 
     let y_mean = y_sum / n_eval as f64;
@@ -408,11 +430,12 @@ fn compute_oob_score_regression<F: Float>(
         }
     }
 
-    Ok(Some(if ss_tot > 0.0 {
+    let score = if ss_tot > 0.0 {
         1.0 - ss_res / ss_tot
     } else {
         0.0
-    }))
+    };
+    Ok((Some(score), pred))
 }
 
 #[cfg(test)]

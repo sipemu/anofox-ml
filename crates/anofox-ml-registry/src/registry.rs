@@ -27,7 +27,7 @@ use anofox_ml_trees as trees;
 use anofox_ml_conformal as conformal;
 
 use crate::estimator::{RegistryEstimator, RegistryFitted};
-use crate::model::{need_y, no_weight, registry, stages_to_columns};
+use crate::model::{need_y, no_weight, registry, stages_to_blocks, stages_to_columns};
 
 /// The text vectorizers fit on documents ([`crate::DynModel::fit_text`]).
 fn text_only(kind: &str) -> anofox_ml_core::RustMlError {
@@ -948,6 +948,7 @@ registry! {
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         feature_importances: |m| m.feature_importances(),
+        oob_decision_function: |m| m.oob_decision_function(),
     }
     RandomForestRegressor {
         config: ensemble::RandomForestRegressor = Default::default(),
@@ -955,6 +956,7 @@ registry! {
         fit: |c, x, y, w| wsup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
+        oob_prediction: |m| m.oob_prediction(),
     }
     ExtraTreesClassifier {
         config: ensemble::ExtraTreesClassifier = Default::default(),
@@ -980,6 +982,8 @@ registry! {
         decision_function: |m, x| m.decision_function(x),
         feature_importances: |m| m.feature_importances(),
         staged_predict: |m, x| stages_to_columns(m.staged_predict(x)?),
+        staged_predict_proba: |m, x| stages_to_blocks(m.staged_predict_proba(x)?),
+        staged_decision_function: |m, x| stages_to_blocks(m.staged_decision_function(x)?),
         warm_start: |c, prev, x, y, w| c.fit_warm_start(prev, x, need_y(K, y)?, w),
     }
     GradientBoostingRegressor {
@@ -1012,6 +1016,7 @@ registry! {
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         feature_importances: |m| m.feature_importances(),
+        oob_decision_function: |m| m.oob_decision_function(),
     }
     BaggingRegressor {
         config: ensemble::BaggingRegressor = Default::default(),
@@ -1019,6 +1024,7 @@ registry! {
         fit: |c, x, y, w| sup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
+        oob_prediction: |m| m.oob_prediction(),
     }
     BaggingEstimatorRegressor {
         config: BaggingEstimatorConfig = BaggingEstimatorConfig::new("DecisionTreeRegressor"),
@@ -1048,8 +1054,11 @@ registry! {
         },
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| m.predict_proba(x),
+        decision_function: |m, x| m.decision_function(x),
         feature_importances: |m| m.feature_importances(),
         staged_predict: |m, x| stages_to_columns(m.staged_predict(x)?),
+        staged_predict_proba: |m, x| stages_to_blocks(m.staged_predict_proba(x)?),
+        staged_decision_function: |m, x| stages_to_blocks(m.staged_decision_function(x)?),
         warm_start: |c, prev, x, y, w| c.fit_warm_start(&prev, x, need_y(K, y)?, w),
     }
     HistGradientBoostingRegressor {
@@ -1070,8 +1079,11 @@ registry! {
         fit: |c, x, y, w| wsup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| m.predict_proba(x),
+        decision_function: |m, x| m.predict_raw(x),
         feature_importances: |m| m.feature_importances(),
         staged_predict: |m, x| stages_to_columns(m.staged_predict(x)?),
+        staged_predict_proba: |m, x| stages_to_blocks(m.staged_predict_proba(x)?),
+        staged_decision_function: |m, x| stages_to_blocks(m.staged_decision_function(x)?),
         warm_start: |c, prev, x, y, w| {
             let opts = ensemble::LgbmFitOptions {
                 sample_weight: w,

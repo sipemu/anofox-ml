@@ -863,6 +863,22 @@ impl FittedHistGradientBoostingClassifier {
         self.inner.predict_proba(x.view())
     }
 
+    /// Raw scores (sklearn's `decision_function`): one column for two
+    /// classes (the log-odds of the second), one per class otherwise.
+    pub fn decision_function<'a>(&self, x: impl AsArray<'a, f64, Ix2>) -> Result<Array2<f64>> {
+        let x: ArrayView2<f64> = x.into();
+        self.inner.predict_raw(x)
+    }
+
+    /// Raw scores after each iteration (sklearn's
+    /// `staged_decision_function`).
+    pub fn staged_decision_function<'a>(
+        &self,
+        x: impl AsArray<'a, f64, Ix2>,
+    ) -> Result<impl Iterator<Item = Array2<f64>> + '_> {
+        self.inner.staged_decision_function(x)
+    }
+
     /// Class probabilities after each iteration (sklearn's
     /// `staged_predict_proba`).
     pub fn staged_predict_proba<'a>(

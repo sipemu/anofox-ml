@@ -6,6 +6,24 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
 
 ## [Unreleased]
 
+### Registry: staged probabilities, decision functions, out-of-bag results (#274, part 1)
+
+- `DynModel::staged_predict_proba` and `staged_decision_function` for
+  GradientBoostingClassifier, HistGradientBoostingClassifier and
+  LgbmClassifier: one `n × (stages · classes)` array, stage-major (one column
+  per stage for the raw scores of two classes).
+- `decision_function` (raw scores) for HistGradientBoostingClassifier and
+  LgbmClassifier, in the registry and on
+  `FittedHistGradientBoostingClassifier`; `staged_decision_function` on
+  `FittedLgbmClassifier` and `FittedHistGradientBoostingClassifier`.
+- `DynModel::oob_prediction` (BaggingRegressor, RandomForestRegressor) and
+  `oob_decision_function` (BaggingClassifier, RandomForestClassifier): one row
+  per training row, NaN for a row that was never out of bag; an error unless
+  fitted with `oob_score`. The random forests now keep these arrays
+  (`FittedRandomForestRegressor::oob_prediction`,
+  `FittedRandomForestClassifier::oob_decision_function`). ExtraTrees does not
+  bootstrap, so it has no out-of-bag results.
+
 ### learning_curve sizes match scikit-learn (#275)
 
 - `learning_curve` / `learning_curve_with_splits`: a fractional training
