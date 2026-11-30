@@ -12,6 +12,7 @@
 
 use anofox_ml_core::Float;
 use anofox_ml_core::{FitUnsupervised, Result, RustMlError};
+use anofox_ml_neighbors::DistanceMetric;
 use ndarray::{Array1, Array2, ArrayView2};
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -31,6 +32,11 @@ pub struct AgglomerativeClustering {
     /// at a fixed number of clusters (sklearn's `distance_threshold`).
     #[serde(default)]
     pub distance_threshold: Option<f64>,
+    /// `Euclidean` (default) or `Precomputed`: `fit` takes a square distance
+    /// matrix whose upper triangle is used, as sklearn's
+    /// `metric="precomputed"` (not with Ward linkage).
+    #[serde(default)]
+    pub metric: DistanceMetric,
 }
 
 impl AgglomerativeClustering {
@@ -39,7 +45,14 @@ impl AgglomerativeClustering {
             n_clusters,
             linkage: Linkage::Ward,
             distance_threshold: None,
+            metric: DistanceMetric::Euclidean,
         }
+    }
+
+    /// `Euclidean` or `Precomputed` distances.
+    pub fn with_metric(mut self, metric: DistanceMetric) -> Self {
+        self.metric = metric;
+        self
     }
     pub fn with_linkage(mut self, l: Linkage) -> Self {
         self.linkage = l;
@@ -87,8 +100,7 @@ type Merge = (usize, usize, f64);
 
 /// sklearn's `mst_linkage_core` (Prim on the complete graph, distances on
 /// the fly).
-fn single_linkage(x: ArrayView2<f64>) -> Vec<Merge> {
-    let n = x.nrows();
+fn single_linkage(n: usize, dist_fn: &dyn Fn(usize, usize) -> f64) -> Vec<Merge> {
     let mut merged = vec![false; n];
     let mut d = vec![f64::INFINITY; n];
     let mut out = Vec::with_capacity(n - 1);
@@ -102,7 +114,7 @@ fn single_linkage(x: ArrayView2<f64>) -> Vec<Merge> {
             if merged[i] {
                 continue;
             }
-            let dist = euclid(x, cur, i);
+            let dist = dist_fn(cur, i);
             if d[i] > dist {
                 d[i] = dist;
             }
@@ -122,12 +134,11 @@ fn single_linkage(x: ArrayView2<f64>) -> Vec<Merge> {
 }
 
 /// scipy's `nn_chain` with the Lance–Williams update of `linkage`.
-fn nn_chain(x: ArrayView2<f64>, linkage: Linkage) -> Vec<Merge> {
-    let n = x.nrows();
+fn nn_chain(n: usize, dist_fn: &dyn Fn(usize, usize) -> f64, linkage: Linkage) -> Vec<Merge> {
     let mut dist = vec![0.0_f64; n * (n - 1) / 2];
     for i in 0..n {
         for j in (i + 1)..n {
-            dist[condensed(n, i, j)] = euclid(x, i, j);
+            dist[condensed(n, i, j)] = dist_fn(i, j);
         }
     }
     let new_dist = |dxi: f64, dyi: f64, dxy: f64, nx: f64, ny: f64, ni: f64| match linkage {
@@ -336,6 +347,10 @@ impl<F: Float> FitUnsupervised<F> for AgglomerativeClustering {
         if self.distance_threshold.is_none() && (self.n_clusters == 0 || self.n_clusters > n) {
             return Err(RustMlError::InvalidParameter("invalid n_clusters".into()));
         }
+        if self.metric == DistanceMetric::Precomputed {
+            // scipy's `linkage` requires finite distances.
+            crate::util::check_precomputed_distances(x, false, false)?;
+        }
         if n == 1 {
             return Ok(FittedAgglomerativeClustering {
                 labels: Array1::zeros(1),
@@ -344,11 +359,38 @@ impl<F: Float> FitUnsupervised<F> for AgglomerativeClustering {
                 distances: Vec::new(),
             });
         }
-        let merges = match self.linkage {
-            Linkage::Single => single_linkage(x),
-            l => nn_chain(x, l),
+        let upper = |i: usize, j: usize| {
+            let (a, b) = if i < j { (i, j) } else { (j, i) };
+            x[[a, b]]
         };
-        let (children, distances) = relabel(merges, n, self.linkage != Linkage::Single);
+        let rows = |i: usize, j: usize| euclid(x, i, j);
+        let dist_fn: &dyn Fn(usize, usize) -> f64 = match self.metric {
+            DistanceMetric::Euclidean => &rows,
+            DistanceMetric::Precomputed => {
+                if self.linkage == Linkage::Ward {
+                    return Err(RustMlError::InvalidParameter(
+                        "Ward linkage needs Euclidean distances, not Precomputed".into(),
+                    ));
+                }
+                // sklearn's `X[np.triu_indices(n, k=1)]` (checked above).
+                &upper
+            }
+            other => {
+                return Err(RustMlError::InvalidParameter(format!(
+                    "AgglomerativeClustering supports the Euclidean and Precomputed \
+                     metrics, got {other:?}"
+                )))
+            }
+        };
+        let merges = match self.linkage {
+            Linkage::Single => single_linkage(n, dist_fn),
+            l => nn_chain(n, dist_fn, l),
+        };
+        // scipy's `linkage` (complete / average / Ward, and every linkage on
+        // precomputed distances) orders each pair; sklearn's own single
+        // linkage on features does not.
+        let scipy = self.linkage != Linkage::Single || self.metric == DistanceMetric::Precomputed;
+        let (children, distances) = relabel(merges, n, scipy);
         let n_clusters = match self.distance_threshold {
             Some(t) => distances.iter().filter(|&&d| d >= t).count() + 1,
             None => self.n_clusters,
