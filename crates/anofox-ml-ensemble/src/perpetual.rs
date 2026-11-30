@@ -22,7 +22,7 @@ use std::collections::HashSet;
 
 use anofox_ml_core::{Fit, FitWeighted, Predict, PredictProba, Result, RustMlError};
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
-use perpetual::booster::config::BoosterIO;
+use perpetual::booster::config::{BoosterIO, ImportanceMethod};
 use perpetual::objective::Objective;
 use perpetual::{Matrix, MultiOutputBooster, PerpetualBooster};
 use serde::{Deserialize, Serialize};
@@ -321,6 +321,49 @@ impl FittedPerpetualRegressor {
     pub fn n_features(&self) -> usize {
         self.n_features
     }
+
+    /// perpetual's raw score: the log of the mean for the log-link
+    /// objectives (`PoissonLoss`, `GammaLoss`, `TweedieLoss`), the
+    /// prediction itself otherwise.
+    pub fn predict_raw(&self, x: ArrayView2<f64>) -> Result<Array1<f64>> {
+        check_features(self.n_features, x)?;
+        let data = column_major(x);
+        let matrix = Matrix::new(&data, x.nrows(), x.ncols());
+        Ok(Array1::from(self.booster.predict(&matrix, true)))
+    }
+
+    /// Whether the objective models the log of the mean.
+    fn log_link(&self) -> bool {
+        matches!(
+            self.booster.cfg.objective,
+            Objective::PoissonLoss | Objective::GammaLoss | Objective::TweedieLoss { .. }
+        )
+    }
+
+    /// Per-feature total split gain, normalised to sum to 1 (zeros for a
+    /// model without splits), as the LightGBM kinds.
+    pub fn feature_importances(&self) -> Array1<f64> {
+        importances(
+            self.booster
+                .calculate_feature_importance(ImportanceMethod::TotalGain, true),
+            self.n_features,
+        )
+    }
+}
+
+/// perpetual's importance map as a dense, normalised vector.
+fn importances(map: std::collections::HashMap<usize, f32>, n_features: usize) -> Array1<f64> {
+    let mut v = Array1::zeros(n_features);
+    for (j, g) in map {
+        if j < n_features {
+            v[j] = f64::from(g);
+        }
+    }
+    let total = v.sum();
+    if total > 0.0 {
+        v /= total;
+    }
+    v
 }
 
 impl FitWeighted<f64> for PerpetualRegressor {
@@ -358,11 +401,15 @@ impl Fit<f64> for PerpetualRegressor {
 }
 
 impl Predict<f64> for FittedPerpetualRegressor {
+    /// Predicted means: the raw score through the inverse link (`exp` for
+    /// the log-link objectives, as scikit-learn and LightGBM return them).
     fn predict_view(&self, x: ArrayView2<f64>) -> Result<Array1<f64>> {
-        check_features(self.n_features, x)?;
-        let data = column_major(x);
-        let matrix = Matrix::new(&data, x.nrows(), x.ncols());
-        Ok(Array1::from(self.booster.predict(&matrix, true)))
+        let raw = self.predict_raw(x)?;
+        Ok(if self.log_link() {
+            raw.mapv(f64::exp)
+        } else {
+            raw
+        })
     }
 }
 
@@ -444,6 +491,20 @@ impl std::fmt::Debug for FittedPerpetualClassifier {
 }
 
 impl FittedPerpetualClassifier {
+    /// Per-feature total split gain, normalised to sum to 1 (over all
+    /// classes' trees for more than two classes).
+    pub fn feature_importances(&self) -> Array1<f64> {
+        let map = match &self.booster {
+            ClassBooster::Binary(b) => {
+                b.calculate_feature_importance(ImportanceMethod::TotalGain, true)
+            }
+            ClassBooster::Multi(b) => {
+                b.calculate_feature_importance(ImportanceMethod::TotalGain, true)
+            }
+        };
+        importances(map, self.n_features)
+    }
+
     /// Sorted distinct class labels; the columns of `predict_proba`.
     pub fn classes(&self) -> &[f64] {
         &self.classes
@@ -621,6 +682,63 @@ mod tests {
             .fit_weighted(&x, &y, Some(&w))
             .unwrap();
         assert!(model.predict(&x).unwrap().iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn log_link_objectives_predict_the_mean() {
+        // DataZooDE/anofox-ml#107: counts whose mean is ~3.5. The log-link
+        // objectives return the mean (exp of perpetual's raw score), as
+        // scikit-learn and LightGBM do; squared loss is unchanged.
+        let n = 2000;
+        let x = Array2::from_shape_fn((n, 2), |(i, j)| ((i * (7 + 5 * j)) % 97) as f64 / 97.0);
+        let y = Array1::from_shape_fn(n, |i| {
+            let u = ((i * 37 + 11) % 101) as f64 / 101.0 + 0.004;
+            (-u.ln() * (x[[i, 0]] * 3.0 + x[[i, 1]]) * 2.0).floor()
+        });
+        let mean_y = y.mean().unwrap();
+        for objective in [
+            PerpetualObjective::PoissonLoss,
+            PerpetualObjective::TweedieLoss { p: Some(1.5) },
+        ] {
+            let fit = PerpetualRegressor::default()
+                .with_objective(objective)
+                .with_budget(0.5)
+                .fit(&x, &y)
+                .unwrap();
+            let pred = fit.predict(&x).unwrap();
+            let raw = fit.predict_raw(x.view()).unwrap();
+            assert_eq!(pred, raw.mapv(f64::exp), "{objective:?}");
+            let m = pred.mean().unwrap();
+            assert!(
+                (m / mean_y - 1.0).abs() < 0.1,
+                "{objective:?}: {m} vs {mean_y}"
+            );
+        }
+        let pos = y.mapv(|v| v + 1.0);
+        let gamma = PerpetualRegressor::default()
+            .with_objective(PerpetualObjective::GammaLoss)
+            .with_budget(0.5)
+            .fit(&x, &pos)
+            .unwrap();
+        let m = gamma.predict(&x).unwrap().mean().unwrap();
+        assert!((m / pos.mean().unwrap() - 1.0).abs() < 0.1, "gamma {m}");
+        let sq = PerpetualRegressor::default()
+            .with_budget(0.5)
+            .fit(&x, &y)
+            .unwrap();
+        assert_eq!(sq.predict(&x).unwrap(), sq.predict_raw(x.view()).unwrap());
+
+        // Normalised total-gain importances.
+        let imp = sq.feature_importances();
+        assert_eq!(imp.len(), 2);
+        assert!((imp.sum() - 1.0).abs() < 1e-9 && imp.iter().all(|&v| v >= 0.0));
+        let labels = y.mapv(|v| f64::from(v > 3.0) + f64::from(v > 6.0));
+        let clf = PerpetualClassifier::default()
+            .with_budget(0.5)
+            .fit(&x, &labels)
+            .unwrap();
+        let imp = clf.feature_importances();
+        assert!((imp.sum() - 1.0).abs() < 1e-9 && imp.len() == 2);
     }
 
     #[test]

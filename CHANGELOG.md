@@ -6,6 +6,17 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
 
 ## [Unreleased]
 
+### Perpetual: mean-scale predictions and feature importances (#293)
+
+- **Breaking:** `FittedPerpetualRegressor::predict` (and the registry's
+  `predict` for PerpetualRegressor) returns the mean for the log-link
+  objectives `PoissonLoss`, `GammaLoss` and `TweedieLoss`: the exp of
+  perpetual's raw score, which is the log of the mean, as scikit-learn and
+  LightGBM return it. The raw score stays available through the new
+  `predict_raw`. Other objectives are unchanged.
+- `feature_importances()` on the fitted Perpetual regressor and classifier
+  and in the registry: perpetual's total split gain, normalised to sum to 1.
+
 ### GLM confidence intervals (#274, part 5b)
 
 - `predict_interval(x, level)` on `FittedPoissonRegressor`,
