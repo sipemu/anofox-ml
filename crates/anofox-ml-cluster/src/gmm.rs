@@ -344,6 +344,64 @@ impl FittedGaussianMixture {
         n_parameters(self.covariance_type, self.means.nrows(), self.means.ncols())
     }
 
+    /// Draw `n` points from the mixture (sklearn's `sample`, with its own
+    /// random stream): `(x, component)` with the points grouped by component
+    /// in component order, as sklearn returns them. The component counts are
+    /// multinomial with the mixing weights; each point is
+    /// `mean + L z` for the Cholesky factor `L` of the component covariance.
+    pub fn sample(&self, n: usize, seed: u64) -> Result<(Array2<f64>, Array1<f64>)> {
+        use rand::Rng;
+        let (k, d) = self.means.dim();
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut counts = vec![0usize; k];
+        let total: f64 = self.weights.sum();
+        for _ in 0..n {
+            let mut u = rng.gen::<f64>() * total;
+            let mut c = k - 1;
+            for (j, &w) in self.weights.iter().enumerate() {
+                if u < w {
+                    c = j;
+                    break;
+                }
+                u -= w;
+            }
+            counts[c] += 1;
+        }
+        let normal = |rng: &mut StdRng| {
+            let u1: f64 = rng.gen_range(f64::MIN_POSITIVE..1.0);
+            let u2: f64 = rng.gen();
+            (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+        };
+        let mut x = Array2::zeros((n, d));
+        let mut labels = Array1::zeros(n);
+        let mut row = 0;
+        for (c, &count) in counts.iter().enumerate() {
+            // Lower-triangular L with L Lᵀ = Σ_c.
+            let l = match self.covariance_type {
+                CovarianceType::Full | CovarianceType::Tied => {
+                    let cov = if self.covariance_type == CovarianceType::Full {
+                        &self.covariances[c]
+                    } else {
+                        &self.covariances[0]
+                    };
+                    cholesky_lower(cov)?
+                }
+                CovarianceType::Diag => {
+                    Array2::from_diag(&self.covariances[c].row(0).mapv(f64::sqrt))
+                }
+                CovarianceType::Spherical => Array2::eye(d) * self.covariances[c][[0, 0]].sqrt(),
+            };
+            for _ in 0..count {
+                let z = Array1::from_shape_fn(d, |_| normal(&mut rng));
+                let p = &self.means.row(c) + &l.dot(&z);
+                x.row_mut(row).assign(&p);
+                labels[row] = c as f64;
+                row += 1;
+            }
+        }
+        Ok((x, labels))
+    }
+
     /// Bayesian information criterion on `x` (lower is better).
     pub fn bic<'a>(&self, x: impl AsArray<'a, f64, Ix2>) -> Result<f64> {
         let x: ArrayView2<f64> = x.into();
@@ -409,6 +467,29 @@ impl<F: Float> PredictProba<F> for FittedGaussianMixture {
             self.predict_proba_f64(anofox_ml_core::as_f64(x).view())?,
         ))
     }
+}
+
+/// Lower Cholesky factor of a symmetric positive-definite matrix.
+fn cholesky_lower(a: &Array2<f64>) -> Result<Array2<f64>> {
+    let d = a.nrows();
+    let mut l = Array2::<f64>::zeros((d, d));
+    for i in 0..d {
+        for j in 0..=i {
+            let s: f64 = (0..j).map(|k| l[[i, k]] * l[[j, k]]).sum();
+            if i == j {
+                let v = a[[i, i]] - s;
+                if v <= 0.0 {
+                    return Err(RustMlError::InvalidParameter(
+                        "component covariance is not positive definite".into(),
+                    ));
+                }
+                l[[i, j]] = v.sqrt();
+            } else {
+                l[[i, j]] = (a[[i, j]] - s) / l[[j, j]];
+            }
+        }
+    }
+    Ok(l)
 }
 
 #[cfg(test)]

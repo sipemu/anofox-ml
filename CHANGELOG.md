@@ -6,6 +6,19 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
 
 ## [Unreleased]
 
+### Registry: Gaussian process, mixture, density and topic methods (#274, part 3)
+
+- `DynModel::predict_cov` (`n × n`), `sample_y(x, n_samples, seed)` and
+  `log_marginal_likelihood_value()` for GaussianProcessRegressor;
+  `log_marginal_likelihood_value()` for GaussianProcessClassifier (the mean
+  over its one-vs-rest models, as sklearn).
+- `DynModel::bic(x)` / `aic(x)` for GaussianMixture, `perplexity(x)` for
+  LatentDirichletAllocation, and `sample(n, seed)` for KernelDensity and
+  GaussianMixture.
+- `FittedGaussianMixture::sample(n, seed)`: multinomial component counts,
+  then `mean + L z` per component, grouped by component as sklearn returns
+  them (with its own random stream, so the draws are not numpy's).
+
 ### Registry: staged probabilities, decision functions, out-of-bag results (#274, part 1)
 
 - `DynModel::staged_predict_proba` and `staged_decision_function` for

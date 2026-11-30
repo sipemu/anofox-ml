@@ -1956,6 +1956,9 @@ registry! {
         fit: |c, x, y, w| sup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         predict_std: |m, x| m.predict_std(x),
+        predict_cov: |m, x| m.predict_cov(x).map(|(_, cov)| cov),
+        sample_y: |m, x, n, seed, _u| m.sample_y(x, n, seed),
+        log_marginal_likelihood_value: |m| m.log_marginal_likelihood_value(),
     }
     GaussianProcessClassifier {
         config: gp::MulticlassGaussianProcessClassifier =
@@ -1964,6 +1967,7 @@ registry! {
         fit: |c, x, y, w| sup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
+        log_marginal_likelihood_value: |m| m.log_marginal_likelihood_value(),
     }
 
     // ----------------------------------------------------- naive bayes
@@ -2310,6 +2314,7 @@ registry! {
         fitted: pre::FittedLatentDirichletAllocation,
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
+        perplexity: |m, x| m.perplexity(x),
     }
     SparseCoder {
         config: pre::SparseCoder = Default::default(),
@@ -2407,6 +2412,7 @@ registry! {
         fitted: neighbors::FittedKernelDensity,
         fit: |c, x, y, w| c.fit_weighted(x, w),
         score_samples: |m, x| m.score_samples(x),
+        sample: |m, n, seed| m.sample(n, seed),
     }
     Nystroem {
         config: pre::Nystroem = Default::default(),
@@ -2658,6 +2664,9 @@ registry! {
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         predict_log_proba: |m, x| PredictLogProba::predict_log_proba(m, x),
         score_samples: |m, x| m.score_samples(x),
+        bic: |m, x| m.bic(x),
+        aic: |m, x| m.aic(x),
+        sample: |m, n, seed| m.sample(n, seed).map(|(x, _)| x),
     }
     BayesianGaussianMixture {
         config: cluster::BayesianGaussianMixture = cluster::BayesianGaussianMixture::new(1),
