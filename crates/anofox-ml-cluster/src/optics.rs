@@ -77,6 +77,10 @@ pub struct Optics {
     pub eps_max: f64,
     #[serde(default)]
     pub cluster_method: OpticsClusterMethod,
+    /// Distance metric (`Precomputed`: `fit` takes the square distance
+    /// matrix, as sklearn's `metric="precomputed"`).
+    #[serde(default)]
+    pub metric: DistanceMetric,
 }
 
 impl Optics {
@@ -87,6 +91,7 @@ impl Optics {
             eps,
             eps_max: f64::INFINITY,
             cluster_method: OpticsClusterMethod::Dbscan,
+            metric: DistanceMetric::Euclidean,
         }
     }
     /// ξ extraction (sklearn's default method; sklearn's default xi is 0.05).
@@ -106,6 +111,10 @@ impl Optics {
     }
     pub fn with_cluster_method(mut self, m: OpticsClusterMethod) -> Self {
         self.cluster_method = m;
+        self
+    }
+    pub fn with_metric(mut self, metric: DistanceMetric) -> Self {
+        self.metric = metric;
         self
     }
 }
@@ -160,8 +169,12 @@ impl<F: Float> FitUnsupervised<F> for Optics {
             return Err(RustMlError::InvalidParameter("min_samples >= 1".into()));
         }
 
-        let index =
-            NeighborIndex::new(x, DistanceMetric::Euclidean, NeighborAlgorithm::Auto, None)?;
+        if self.metric == DistanceMetric::Precomputed {
+            crate::util::check_precomputed_distances(x, false, false)?;
+        }
+        let x_std = crate::standard_layout(x);
+        let x = x_std.view();
+        let index = NeighborIndex::new(x, self.metric, NeighborAlgorithm::Auto, None)?;
         // Core distance per point: distance to the `min_samples`-th nearest
         // neighbour *counting the point itself* (sklearn semantics, so
         // `min_samples = 1` gives 0 and `min_samples = 2` the nearest other

@@ -3090,12 +3090,16 @@ class DBSCAN(ClusterMixin, BaseEstimator):
         return {"eps": float(self.eps), "min_samples": self.min_samples}
 
 
+_PRECOMPUTED_METRIC = {"euclidean": "Euclidean", "precomputed": "Precomputed"}
+
+
 class HDBSCAN(ClusterMixin, BaseEstimator):
     _kind = "Hdbscan"
 
-    def __init__(self, min_cluster_size=5, min_samples=None, cluster_selection_method="eom",
-                 allow_single_cluster=False):
+    def __init__(self, min_cluster_size=5, min_samples=None, metric="euclidean",
+                 cluster_selection_method="eom", allow_single_cluster=False):
         self.min_cluster_size = min_cluster_size
+        self.metric = metric
         self.min_samples = min_samples
         self.cluster_selection_method = cluster_selection_method
         self.allow_single_cluster = allow_single_cluster
@@ -3107,15 +3111,19 @@ class HDBSCAN(ClusterMixin, BaseEstimator):
                 "cluster_selection_method": _choice(self.cluster_selection_method,
                                                     {"eom": "Eom", "leaf": "Leaf"},
                                                     "cluster_selection_method"),
-                "allow_single_cluster": self.allow_single_cluster}
+                "allow_single_cluster": self.allow_single_cluster,
+                "metric": _choice(self.metric, _PRECOMPUTED_METRIC, "metric")}
 
 
 class OPTICS(ClusterMixin, BaseEstimator):
     _kind = "Optics"
 
-    def __init__(self, *, min_samples=5, max_eps=np.inf, cluster_method="xi", eps=None,
-                 xi=0.05, predecessor_correction=True, min_cluster_size=None):
+    def __init__(self, *, min_samples=5, max_eps=np.inf, metric="minkowski", p=2,
+                 cluster_method="xi", eps=None, xi=0.05, predecessor_correction=True,
+                 min_cluster_size=None):
         self.min_samples = min_samples
+        self.metric = metric
+        self.p = p
         self.max_eps = max_eps
         self.cluster_method = cluster_method
         self.eps = eps
@@ -3138,8 +3146,12 @@ class OPTICS(ClusterMixin, BaseEstimator):
             eps = max_eps if self.eps is None else float(self.eps)
         else:
             raise ValueError(f"unsupported cluster_method {self.cluster_method!r}")
+        if self.metric == "minkowski" and self.p == 2:
+            metric = "Euclidean"
+        else:
+            metric = _choice(self.metric, _PRECOMPUTED_METRIC, "metric")
         return {"min_samples": int(self.min_samples), "eps_max": max_eps, "eps": eps,
-                "cluster_method": method}
+                "cluster_method": method, "metric": metric}
 
 
 class MeanShift(ClusterMixin, BaseEstimator):
@@ -3186,8 +3198,10 @@ class Birch(ClusterMixin, BaseEstimator):
 class AgglomerativeClustering(ClusterMixin, BaseEstimator):
     _kind = "AgglomerativeClustering"
 
-    def __init__(self, n_clusters=2, *, linkage="ward", distance_threshold=None):
+    def __init__(self, n_clusters=2, *, metric="euclidean", linkage="ward",
+                 distance_threshold=None):
         self.n_clusters = n_clusters
+        self.metric = metric
         self.linkage = linkage
         self.distance_threshold = distance_threshold
 
@@ -3199,7 +3213,8 @@ class AgglomerativeClustering(ClusterMixin, BaseEstimator):
                                                   "average": "Average", "single": "Single"},
                                    "linkage"),
                 "distance_threshold": None if self.distance_threshold is None
-                else float(self.distance_threshold)}
+                else float(self.distance_threshold),
+                "metric": _choice(self.metric, _PRECOMPUTED_METRIC, "metric")}
 
 
 class SpectralClustering(ClusterMixin, BaseEstimator):
@@ -3219,6 +3234,8 @@ class SpectralClustering(ClusterMixin, BaseEstimator):
             affinity = {"Rbf": float(self.gamma)}
         elif self.affinity == "nearest_neighbors":
             affinity = {"KNearest": int(self.n_neighbors)}
+        elif self.affinity == "precomputed":
+            affinity = "Precomputed"
         else:
             raise ValueError(f"unsupported affinity {self.affinity!r}")
         return {"n_clusters": self.n_clusters, "affinity": affinity,
@@ -3228,8 +3245,10 @@ class SpectralClustering(ClusterMixin, BaseEstimator):
 class AffinityPropagation(ClusterMixin, BaseEstimator):
     _kind = "AffinityPropagation"
 
-    def __init__(self, damping=0.5, max_iter=200, convergence_iter=15, preference=None):
+    def __init__(self, damping=0.5, max_iter=200, convergence_iter=15, preference=None,
+                 affinity="euclidean"):
         self.damping = damping
+        self.affinity = affinity
         self.max_iter = max_iter
         self.convergence_iter = convergence_iter
         self.preference = preference
@@ -3237,7 +3256,8 @@ class AffinityPropagation(ClusterMixin, BaseEstimator):
     def _rust_params(self, X, y):
         return {"damping": self.damping, "max_iter": self.max_iter,
                 "convergence_iter": self.convergence_iter,
-                "preference": None if self.preference is None else float(self.preference)}
+                "preference": None if self.preference is None else float(self.preference),
+                "affinity": _choice(self.affinity, _PRECOMPUTED_METRIC, "affinity")}
 
 
 _COV = {"full": "Full", "diag": "Diag", "tied": "Tied", "spherical": "Spherical"}

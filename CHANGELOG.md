@@ -24,6 +24,22 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
   `FittedRandomForestClassifier::oob_decision_function`). ExtraTrees does not
   bootstrap, so it has no out-of-bag results.
 
+### Precomputed distances for the clusterers (#276)
+
+- `Hdbscan`, `Optics` and `AgglomerativeClustering` take
+  `metric: DistanceMetric::Precomputed` (a square distance matrix), and
+  `AffinityPropagation` (`affinity: ApAffinity::Precomputed`) and
+  `SpectralClustering` (`Affinity::Precomputed`) a square similarity /
+  affinity matrix, as sklearn's `metric="precomputed"` /
+  `affinity="precomputed"`. HDBSCAN requires a symmetric matrix and reads
+  `inf` as a missing distance; Ward linkage stays Euclidean-only. On a
+  cityblock matrix HDBSCAN, OPTICS and the single / complete / average
+  linkage trees equal sklearn 1.8's. Registry params and the Python
+  `metric` / `affinity` arguments accept `"precomputed"`.
+- `AffinityPropagation`: the default preference is now sklearn's median of
+  the whole similarity matrix (diagonal included), not of its off-diagonal
+  entries.
+
 ### learning_curve sizes match scikit-learn (#275)
 
 - `learning_curve` / `learning_curve_with_splits`: a fractional training
