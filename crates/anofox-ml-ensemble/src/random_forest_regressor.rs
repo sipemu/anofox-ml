@@ -139,7 +139,7 @@ impl<F: Float + serde::Serialize> serde::Serialize for FittedRandomForestRegress
     }
 }
 
-impl<'de, F: Float + serde::de::DeserializeOwned> crate::serde_compat::Remote<'de>
+impl<'de, F: Float + serde::de::DeserializeOwned> anofox_ml_core::serde_compat::Remote<'de>
     for FittedRandomForestRegressor<F>
 {
     fn derived<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
@@ -152,7 +152,12 @@ impl<'de, F: Float + serde::de::DeserializeOwned> serde::Deserialize<'de>
 {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         const FIELDS: &[&str] = &["trees", "n_features", "oob_score_value", "oob_prediction"];
-        crate::serde_compat::with_trailing_defaults(d, "FittedRandomForestRegressor", FIELDS, 3)
+        anofox_ml_core::serde_compat::with_trailing_defaults(
+            d,
+            "FittedRandomForestRegressor",
+            FIELDS,
+            3,
+        )
     }
 }
 

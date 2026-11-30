@@ -63,7 +63,6 @@ pub mod perpetual;
 pub mod random_forest_classifier;
 pub mod random_forest_regressor;
 pub mod random_trees_embedding;
-mod serde_compat;
 pub mod stacking_classifier;
 pub mod stacking_regressor;
 mod util;

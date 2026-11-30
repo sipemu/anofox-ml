@@ -1040,6 +1040,26 @@ mod boosting_surface_tests {
             );
             let loaded = super::load(kind, &m.to_bytes().unwrap()).unwrap();
             assert_eq!(summary(loaded.as_ref()), table, "{kind}");
+            // The GLMs give Wald intervals of the mean (#274, part 5b).
+            if kind != "OlsRegressor" {
+                assert!(m.capabilities().contains(&"predict_interval"), "{kind}");
+                let iv = a2(m.predict_interval(x.view(), 0.1).unwrap());
+                let pred = match kind {
+                    "LogisticRegressor" => {
+                        a2(m.predict_proba(x.view()).unwrap()).column(1).to_owned()
+                    }
+                    _ => a1(m.predict(x.view()).unwrap()),
+                };
+                for (r, p) in iv.rows().into_iter().zip(&pred) {
+                    assert!(r[0] <= *p + 1e-9 && *p <= r[1] + 1e-9, "{kind}: {r} vs {p}");
+                }
+                let reloaded = super::load(kind, &m.to_bytes().unwrap()).unwrap();
+                assert_eq!(
+                    a2(reloaded.predict_interval(x.view(), 0.1).unwrap()),
+                    iv,
+                    "{kind}"
+                );
+            }
             if kind == "OlsRegressor" {
                 // Weighted OLS is WLS: its prediction intervals too.
                 let iv = a2(m.predict_interval(x.view(), 0.1).unwrap());

@@ -80,7 +80,89 @@ impl GlmFit {
         }
         Ok(eta)
     }
+
+    /// Wald confidence interval of the mean at `level` (see
+    /// [`wald_mean_interval`]).
+    pub(crate) fn mean_interval(
+        &self,
+        vcov: Option<&Array2<f64>>,
+        x: ArrayView2<f64>,
+        level: f64,
+        inverse_link: impl Fn(f64) -> f64,
+    ) -> Result<(Array1<f64>, Array1<f64>)> {
+        let eta = self.linear_predictor(x, None)?;
+        wald_mean_interval(&eta, x, self.intercept.is_some(), vcov, level, inverse_link)
+    }
 }
+
+/// Wald confidence interval of the mean at `level`, as upstream's
+/// `predict_with_se(Response, Confidence)`: `η ± z·se(η)` with
+/// `se(η)² = x̃ᵀ V x̃` (`x̃` led by 1 with an intercept; `V` the coefficient
+/// covariance, intercept first), mapped through the inverse link
+/// (`(lower, upper)` in increasing order).
+pub(crate) fn wald_mean_interval(
+    eta: &Array1<f64>,
+    x: ArrayView2<f64>,
+    intercept: bool,
+    vcov: Option<&Array2<f64>>,
+    level: f64,
+    inverse_link: impl Fn(f64) -> f64,
+) -> Result<(Array1<f64>, Array1<f64>)> {
+    use statrs::distribution::{ContinuousCDF, Normal};
+    crate::summary::validate_level(level)?;
+    let vcov = vcov.ok_or_else(not_computed)?;
+    let lead = usize::from(intercept);
+    let z = Normal::new(0.0, 1.0)
+        .expect("standard normal")
+        .inverse_cdf(1.0 - (1.0 - level) / 2.0);
+    let p = vcov.nrows();
+    let mut lower = Array1::zeros(x.nrows());
+    let mut upper = Array1::zeros(x.nrows());
+    for (i, row) in x.rows().into_iter().enumerate() {
+        let design = |j: usize| if j < lead { 1.0 } else { row[j - lead] };
+        let mut var = 0.0;
+        for j in 0..p {
+            for k in 0..p {
+                var += design(j) * vcov[[j, k]] * design(k);
+            }
+        }
+        let se = var.max(0.0).sqrt();
+        let (a, b) = (inverse_link(eta[i] - z * se), inverse_link(eta[i] + z * se));
+        lower[i] = a.min(b);
+        upper[i] = a.max(b);
+    }
+    Ok((lower, upper))
+}
+
+/// The upstream coefficient covariance as an array (`None` without
+/// inference).
+pub(crate) fn vcov_array(v: Option<faer::Mat<f64>>) -> Option<Array2<f64>> {
+    v.map(|m| Array2::from_shape_fn((m.nrows(), m.ncols()), |(i, j)| m[(i, j)]))
+}
+
+/// `Serialize` / `Deserialize` for a fitted GLM whose last field `vcov` is
+/// newer than binary format v1: v1 files stop after `$v1` fields.
+macro_rules! v1_compatible {
+    ($ty:ident, $v1:expr, [$($field:literal),*]) => {
+        impl serde::Serialize for $ty {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+                $ty::serialize(self, s)
+            }
+        }
+        impl<'de> anofox_ml_core::serde_compat::Remote<'de> for $ty {
+            fn derived<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+                $ty::deserialize(d)
+            }
+        }
+        impl<'de> serde::Deserialize<'de> for $ty {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+                const FIELDS: &[&str] = &[$($field),*];
+                anofox_ml_core::serde_compat::with_trailing_defaults(d, stringify!($ty), FIELDS, $v1)
+            }
+        }
+    };
+}
+pub(crate) use v1_compatible;
 
 /// Upstream ridge strength for sklearn's `alpha` on the weighted mean
 /// deviance: `1/(2Σw) Σ wᵢ dᵢ + α/2 ‖β‖²` ⇔ `½ Σ wᵢ dᵢ + (α Σw)/2 ‖β‖²`.
@@ -240,6 +322,7 @@ impl PoissonRegressor {
                 summary,
                 n_features: x.ncols(),
             },
+            vcov: vcov_array(inner.vcov()),
         })
     }
 
@@ -265,12 +348,31 @@ impl Default for PoissonRegressor {
 }
 
 /// A fitted Poisson regression model.
+// `remote = "Self"`: wrapped by `v1_compatible!` so binary-v1 files without
+// `vcov` still load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct FittedPoissonRegressor {
     fit: GlmFit,
+    /// Coefficient covariance, intercept first (with `inference`).
+    #[serde(default)]
+    vcov: Option<Array2<f64>>,
 }
 
+v1_compatible!(FittedPoissonRegressor, 1, ["fit", "vcov"]);
+
 impl FittedPoissonRegressor {
+    /// Confidence interval of the mean count at `level` (requires
+    /// `inference`): `exp(η ± z·se(η))`, `(lower, upper)`.
+    pub fn predict_interval<'a>(
+        &self,
+        x: impl AsArray<'a, f64, Ix2>,
+        level: f64,
+    ) -> Result<(Array1<f64>, Array1<f64>)> {
+        self.fit
+            .mean_interval(self.vcov.as_ref(), x.into(), level, f64::exp)
+    }
+
     pub fn coefficients(&self) -> Array1<f64> {
         self.fit.coef.clone()
     }
@@ -512,6 +614,7 @@ impl BinomialRegressor {
                 n_features: x.ncols(),
             },
             link: self.link,
+            vcov: vcov_array(inner.vcov()),
         })
     }
 }
@@ -523,14 +626,35 @@ impl Default for BinomialRegressor {
 }
 
 /// A fitted Binomial regression model.
+// `remote = "Self"`: wrapped by `v1_compatible!` so binary-v1 files without
+// the newer trailing fields still load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct FittedBinomialRegressor {
     fit: GlmFit,
     #[serde(default)]
     link: BinomialLink,
+    /// Coefficient covariance, intercept first (with `inference`).
+    #[serde(default)]
+    vcov: Option<Array2<f64>>,
 }
 
+v1_compatible!(FittedBinomialRegressor, 1, ["fit", "link", "vcov"]);
+
 impl FittedBinomialRegressor {
+    /// Confidence interval of the mean (the probability) at `level`
+    /// (requires `inference`): the inverse link of `η ± z·se(η)`,
+    /// `(lower, upper)`.
+    pub fn predict_interval<'a>(
+        &self,
+        x: impl AsArray<'a, f64, Ix2>,
+        level: f64,
+    ) -> Result<(Array1<f64>, Array1<f64>)> {
+        let fam = self.link.family();
+        self.fit
+            .mean_interval(self.vcov.as_ref(), x.into(), level, |e| fam.link_inverse(e))
+    }
+
     pub fn coefficients(&self) -> Array1<f64> {
         self.fit.coef.clone()
     }
@@ -626,6 +750,128 @@ mod tests {
     use super::*;
     use approx::assert_abs_diff_eq;
     use ndarray::array;
+
+    /// Upstream's `predict_with_se(Response, Confidence)` bounds.
+    fn upstream_bounds(r: anofox_regression::PredictionResult) -> (Vec<f64>, Vec<f64>) {
+        (
+            (0..r.lower.nrows()).map(|i| r.lower[i]).collect(),
+            (0..r.upper.nrows()).map(|i| r.upper[i]).collect(),
+        )
+    }
+
+    fn interval_data() -> (Array2<f64>, Array1<f64>, Array1<f64>) {
+        let x = Array2::from_shape_fn((40, 2), |(i, j)| ((i * (j + 3)) % 11) as f64 / 5.0);
+        let counts = x
+            .rows()
+            .into_iter()
+            .enumerate()
+            .map(|(i, r)| ((0.3 + 0.5 * r[0] - 0.2 * r[1]).exp() + (i % 3) as f64).round());
+        let y = Array1::from_iter(counts);
+        let y01 = y.mapv(|v| f64::from(v > 2.0));
+        (x, y, y01)
+    }
+
+    #[test]
+    fn poisson_and_binomial_intervals_match_upstream() {
+        use anofox_regression::{IntervalType, PredictionType};
+        let (x, y, y01) = interval_data();
+        let xq = x.slice(ndarray::s![..8, ..]).to_owned();
+        let up = |r| upstream_bounds(r);
+
+        let ours = PoissonRegressor::new()
+            .with_alpha(0.0)
+            .with_inference(true)
+            .fit(&x, &y)
+            .unwrap();
+        let theirs = InnerPoisson::log()
+            .with_intercept(true)
+            .lambda(0.0)
+            .compute_inference(true)
+            .build()
+            .fit(&ndarray_to_mat(x.view()), &ndarray_to_col(y.view()))
+            .unwrap();
+        let (lo, hi) = ours.predict_interval(&xq, 0.9).unwrap();
+        let (tlo, thi) = up(theirs.predict_with_se(
+            &ndarray_to_mat(xq.view()),
+            PredictionType::Response,
+            Some(IntervalType::Confidence),
+            0.9,
+        ));
+        for i in 0..8 {
+            assert_abs_diff_eq!(lo[i], tlo[i], epsilon = 1e-9);
+            assert_abs_diff_eq!(hi[i], thi[i], epsilon = 1e-9);
+        }
+
+        let ours = BinomialRegressor::new()
+            .with_alpha(0.0)
+            .with_inference(true)
+            .fit(&x, &y01)
+            .unwrap();
+        let theirs = InnerBinomial::logistic()
+            .with_intercept(true)
+            .lambda(0.0)
+            .compute_inference(true)
+            .build()
+            .fit(&ndarray_to_mat(x.view()), &ndarray_to_col(y01.view()))
+            .unwrap();
+        let (lo, hi) = ours.predict_interval(&xq, 0.95).unwrap();
+        let (tlo, thi) = up(theirs.predict_with_se(
+            &ndarray_to_mat(xq.view()),
+            PredictionType::Response,
+            Some(IntervalType::Confidence),
+            0.95,
+        ));
+        for i in 0..8 {
+            assert_abs_diff_eq!(lo[i], tlo[i], epsilon = 1e-9);
+            assert_abs_diff_eq!(hi[i], thi[i], epsilon = 1e-9);
+        }
+
+        // Without inference there is no covariance.
+        let plain = PoissonRegressor::new().fit(&x, &y).unwrap();
+        assert!(plain.predict_interval(&xq, 0.9).is_err());
+        assert!(ours.predict_interval(&xq, 1.5).is_err());
+    }
+
+    #[test]
+    fn tweedie_and_logistic_intervals_bracket_the_prediction() {
+        let (x, y, y01) = interval_data();
+        let pos = y.mapv(|v| v + 0.5);
+        let gamma = crate::tweedie::TweedieRegressor::new(2.0)
+            .with_inference(true)
+            .fit(&x, &pos)
+            .unwrap();
+        let logit = crate::LogisticRegressor::new()
+            .with_inference(true)
+            .fit(&x, &y01)
+            .unwrap();
+        let p1 = anofox_ml_core::PredictProba::predict_proba(&logit, &x)
+            .unwrap()
+            .column(1)
+            .to_owned();
+        for (pred, (wide, narrow)) in [
+            (
+                gamma.predict(&x).unwrap(),
+                (
+                    gamma.predict_interval(&x, 0.95).unwrap(),
+                    gamma.predict_interval(&x, 0.5).unwrap(),
+                ),
+            ),
+            (
+                p1,
+                (
+                    logit.predict_interval(&x, 0.95).unwrap(),
+                    logit.predict_interval(&x, 0.5).unwrap(),
+                ),
+            ),
+        ] {
+            for i in 0..x.nrows() {
+                assert!(wide.0[i] <= narrow.0[i] && narrow.0[i] <= pred[i] + 1e-12);
+                assert!(pred[i] <= narrow.1[i] + 1e-12 && narrow.1[i] <= wide.1[i]);
+            }
+        }
+        let plain = crate::LogisticRegressor::new().fit(&x, &y01).unwrap();
+        assert!(plain.predict_interval(&x, 0.9).is_err());
+    }
 
     #[test]
     fn test_poisson_basic() {

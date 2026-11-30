@@ -201,6 +201,7 @@ impl TweedieRegressor {
             },
             power: p,
             link_power: self.link_power,
+            vcov: crate::glm::vcov_array(inner.vcov()),
         })
     }
 }
@@ -211,14 +212,40 @@ pub fn gamma_regressor() -> TweedieRegressor {
 }
 
 /// Fitted Tweedie GLM regressor.
+// `remote = "Self"`: wrapped by `v1_compatible!` so binary-v1 files without
+// `vcov` still load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self")]
 pub struct FittedTweedieRegressor {
     fit: GlmFit,
     power: f64,
     link_power: f64,
+    /// Coefficient covariance, intercept first (with `inference`).
+    #[serde(default)]
+    vcov: Option<Array2<f64>>,
 }
 
+crate::glm::v1_compatible!(
+    FittedTweedieRegressor,
+    3,
+    ["fit", "power", "link_power", "vcov"]
+);
+
 impl FittedTweedieRegressor {
+    /// Confidence interval of the mean at `level` (requires `inference`):
+    /// the inverse link of `η ± z·se(η)`, `(lower, upper)`.
+    pub fn predict_interval<'a>(
+        &self,
+        x: impl AsArray<'a, f64, Ix2>,
+        level: f64,
+    ) -> Result<(Array1<f64>, Array1<f64>)> {
+        let fam = TweedieFamily::new(self.power, self.link_power);
+        self.fit
+            .mean_interval(self.vcov.as_ref(), x.into(), level, |e| {
+                GlmFamily::link_inverse(&fam, e)
+            })
+    }
+
     pub fn coefficients(&self) -> Array1<f64> {
         self.fit.coef.clone()
     }
