@@ -10,7 +10,7 @@ mod common;
 
 use anofox_ml::cluster::{
     Affinity, AffinityPropagation, AgglomerativeClustering, ApAffinity, Hdbscan, Linkage, Optics,
-    OpticsClusterMethod, SpectralClustering,
+    SpectralClustering,
 };
 use anofox_ml_core::FitUnsupervised;
 use anofox_ml_neighbors::DistanceMetric;
