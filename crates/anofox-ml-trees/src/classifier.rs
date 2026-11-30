@@ -343,6 +343,21 @@ impl<F: Float> FittedDecisionTreeClassifier<F> {
         &self.tree
     }
 
+    /// Index of the leaf each row of `x` ends up in (like sklearn's
+    /// `apply`, but with leaves numbered `0..n_leaves` in pre-order, left
+    /// subtree first).
+    pub fn apply<'a>(&self, x: impl AsArray<'a, F, Ix2>) -> Result<Vec<usize>> {
+        let x: ArrayView2<F> = x.into();
+        if x.ncols() != self.n_features {
+            return Err(RustMlError::ShapeMismatch(format!(
+                "expected {} features, got {}",
+                self.n_features,
+                x.ncols()
+            )));
+        }
+        Ok(self.tree.apply(x))
+    }
+
     /// Predict class probabilities for each sample.
     ///
     /// Returns an `Array2<F>` of shape `(n_samples, n_classes)` where each row

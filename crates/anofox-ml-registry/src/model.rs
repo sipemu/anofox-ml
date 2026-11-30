@@ -105,6 +105,42 @@ pub trait DynModel: Send + Sync {
     fn decision_function(&self, _x: ArrayView2<f64>) -> Result<Out> {
         Err(unsupported(self.kind(), "decision_function"))
     }
+    /// Posterior covariance of the predictions at the rows of `x`, `n × n`
+    /// (the Gaussian process regressor; sklearn's
+    /// `predict(return_cov=True)`).
+    fn predict_cov(&self, _x: ArrayView2<f64>) -> Result<Out> {
+        Err(unsupported(self.kind(), "predict_cov"))
+    }
+    /// `n_samples` draws of the posterior at the rows of `x`,
+    /// `n × n_samples` (the Gaussian process regressor; sklearn's
+    /// `sample_y`, with its own random stream).
+    fn sample_y(&self, _x: ArrayView2<f64>, _n_samples: usize, _seed: u64) -> Result<Out> {
+        Err(unsupported(self.kind(), "sample_y"))
+    }
+    /// Log-marginal likelihood of the fitted kernel (the Gaussian
+    /// processes; sklearn's `log_marginal_likelihood_value_`, the mean over
+    /// the one-vs-rest models for a multiclass classifier).
+    fn log_marginal_likelihood_value(&self) -> Result<f64> {
+        Err(unsupported(self.kind(), "log_marginal_likelihood_value"))
+    }
+    /// Bayesian information criterion on `x` (GaussianMixture).
+    fn bic(&self, _x: ArrayView2<f64>) -> Result<f64> {
+        Err(unsupported(self.kind(), "bic"))
+    }
+    /// Akaike information criterion on `x` (GaussianMixture).
+    fn aic(&self, _x: ArrayView2<f64>) -> Result<f64> {
+        Err(unsupported(self.kind(), "aic"))
+    }
+    /// Perplexity of the documents `x` (LatentDirichletAllocation).
+    fn perplexity(&self, _x: ArrayView2<f64>) -> Result<f64> {
+        Err(unsupported(self.kind(), "perplexity"))
+    }
+    /// `n` points drawn from the fitted density, `n × features`
+    /// (KernelDensity, GaussianMixture; sklearn's `sample`, with its own
+    /// random stream).
+    fn sample(&self, _n: usize, _seed: u64) -> Result<Out> {
+        Err(unsupported(self.kind(), "sample"))
+    }
     fn transform(&self, _x: ArrayView2<f64>) -> Result<Out> {
         Err(unsupported(self.kind(), "transform"))
     }
@@ -187,6 +223,14 @@ pub trait DynModel: Send + Sync {
     /// `staged_predict_proba`).
     fn staged_predict_proba(&self, _x: ArrayView2<f64>) -> Result<Out> {
         Err(unsupported(self.kind(), "staged_predict_proba"))
+    }
+    /// Leaf index of every row of `x` in every tree (sklearn's `apply`): an
+    /// `n`-vector for a single tree, `n × trees` for a forest and
+    /// `n × (stages · trees per stage)` (stage-major) for boosting. Leaves are
+    /// numbered `0..n_leaves` per tree in pre-order, except the single
+    /// ExtraTree kinds, which give sklearn's node ids.
+    fn apply(&self, _x: ArrayView2<f64>) -> Result<Out> {
+        Err(unsupported(self.kind(), "apply"))
     }
     /// Out-of-bag prediction of every training row (bagging and random
     /// forest regressors fitted with `oob_score`; sklearn's
@@ -901,6 +945,47 @@ macro_rules! registry {
             &self,
             $names: Option<&[String]>,
         ) -> anofox_ml_core::Result<Vec<String>> {
+            let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
+            $body
+        }
+    };
+    (@cap $kind:ident, log_marginal_likelihood_value, $m:ident, $body:expr) => {
+        fn log_marginal_likelihood_value(&self) -> anofox_ml_core::Result<f64> {
+            let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
+            Ok($body)
+        }
+    };
+    (@cap $kind:ident, sample, $m:ident, $n:ident, $seed:ident, $body:expr) => {
+        fn sample(&self, $n: usize, $seed: u64) -> anofox_ml_core::Result<$crate::model::Out> {
+            let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
+            Ok($crate::model::Out::from($body?))
+        }
+    };
+    (@cap $kind:ident, sample_y, $m:ident, $x:ident, $n:ident, $seed:ident, $_u:ident, $body:expr) => {
+        fn sample_y(
+            &self,
+            $x: ndarray::ArrayView2<f64>,
+            $n: usize,
+            $seed: u64,
+        ) -> anofox_ml_core::Result<$crate::model::Out> {
+            let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
+            Ok($crate::model::Out::from($body?))
+        }
+    };
+    (@cap $kind:ident, bic, $m:ident, $x:ident, $body:expr) => {
+        fn bic(&self, $x: ndarray::ArrayView2<f64>) -> anofox_ml_core::Result<f64> {
+            let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
+            $body
+        }
+    };
+    (@cap $kind:ident, aic, $m:ident, $x:ident, $body:expr) => {
+        fn aic(&self, $x: ndarray::ArrayView2<f64>) -> anofox_ml_core::Result<f64> {
+            let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
+            $body
+        }
+    };
+    (@cap $kind:ident, perplexity, $m:ident, $x:ident, $body:expr) => {
+        fn perplexity(&self, $x: ndarray::ArrayView2<f64>) -> anofox_ml_core::Result<f64> {
             let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
             $body
         }
