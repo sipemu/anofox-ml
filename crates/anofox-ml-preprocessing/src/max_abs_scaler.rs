@@ -127,6 +127,11 @@ impl<F: Float> InverseTransform<F> for FittedMaxAbsScaler<F> {
 }
 
 impl<F: Float> FittedMaxAbsScaler<F> {
+    /// Number of features seen in fit (sklearn's `n_features_in_`).
+    pub fn n_features_in(&self) -> usize {
+        self.max_abs.len()
+    }
+
     /// Return the maximum absolute value per feature.
     pub fn max_abs(&self) -> &Array1<F> {
         &self.max_abs

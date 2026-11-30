@@ -277,6 +277,11 @@ pub(crate) fn is_constant_feature<F: Float>(var: F, mean: F, n_samples: F) -> bo
 }
 
 impl<F: Float> FittedStandardScaler<F> {
+    /// Number of features seen in fit (sklearn's `n_features_in_`).
+    pub fn n_features_in(&self) -> usize {
+        self.mean.len()
+    }
+
     pub fn mean(&self) -> &Array1<F> {
         &self.mean
     }

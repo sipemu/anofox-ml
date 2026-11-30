@@ -6,6 +6,24 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
 
 ## [Unreleased]
 
+### Registry: radius neighbours and feature names (#274, part 4)
+
+- `DynModel::radius_neighbors(x, radius)` for NearestNeighbors,
+  KnnClassifier / KnnRegressor (a radius is required) and the
+  RadiusNeighbors classifier, regressor and transformer (default: the fitted
+  radius): per row, the distances and training-row indices, nearest first.
+  `radius_neighbors_within(x, radius)` on those fitted types.
+- `DynModel::feature_names_out(input_names)` (sklearn's
+  `get_feature_names_out`) for PolynomialFeatures, SplineTransformer,
+  RcsTransformer, OneHotEncoder (`x0_1.0`, `x0_infrequent_sklearn`), the
+  Standard / MinMax / MaxAbs / Robust scalers (one-to-one) and the
+  composites: Pipeline chains its steps; FeatureUnion and ColumnTransformer
+  prefix `name__` (and `remainder__`). The composites take optional step
+  names (`FeatureUnion.names`, `ColumnStep.name`), by default sklearn's
+  lowercased kinds with `-1`, `-2` for repeats.
+- `FittedOneHotEncoder::feature_names_out`, `Category::label` (Python's
+  `str()` of a category) and `n_features_in()` on the four scalers.
+
 ### Registry: staged probabilities, decision functions, out-of-bag results (#274, part 1)
 
 - `DynModel::staged_predict_proba` and `staged_decision_function` for

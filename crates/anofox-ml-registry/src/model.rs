@@ -33,6 +33,27 @@ pub(crate) fn unsupported(kind: &str, method: &str) -> RustMlError {
     RustMlError::InvalidParameter(format!("{kind} does not support {method}"))
 }
 
+/// The radius of a `radius_neighbors` query on a kNN kind, which has none
+/// of its own.
+pub(crate) fn need_radius(kind: &str, radius: Option<f64>) -> Result<f64> {
+    radius.ok_or_else(|| {
+        RustMlError::InvalidParameter(format!("{kind} has no fitted radius; pass one"))
+    })
+}
+
+/// sklearn's one-to-one feature names: the input names (`x0`, `x1`, ...
+/// by default) for a transformer that keeps its `n` columns.
+pub(crate) fn one_to_one_names(n: usize, input_names: Option<&[String]>) -> Result<Vec<String>> {
+    match input_names {
+        Some(names) if names.len() != n => Err(RustMlError::ShapeMismatch(format!(
+            "{} input names for {n} features",
+            names.len()
+        ))),
+        Some(names) => Ok(names.to_vec()),
+        None => Ok((0..n).map(|j| format!("x{j}")).collect()),
+    }
+}
+
 /// Error for out-of-bag results of a model fitted without `oob_score`.
 pub(crate) fn no_oob(kind: &str) -> RustMlError {
     RustMlError::InvalidParameter(format!(
@@ -127,6 +148,22 @@ pub trait DynModel: Send + Sync {
         _k: Option<usize>,
     ) -> Result<(Array2<f64>, Array2<usize>)> {
         Err(unsupported(self.kind(), "kneighbors"))
+    }
+    /// Training rows within `radius` of every row of `x`: per row, the
+    /// distances and training-row indices, nearest first (sklearn's
+    /// `radius_neighbors(sort_results=True)`). `None` takes the fitted
+    /// radius of the radius kinds; the kNN kinds need one.
+    fn radius_neighbors(
+        &self,
+        _x: ArrayView2<f64>,
+        _radius: Option<f64>,
+    ) -> Result<Vec<(Vec<f64>, Vec<usize>)>> {
+        Err(unsupported(self.kind(), "radius_neighbors"))
+    }
+    /// Output feature names (sklearn's `get_feature_names_out`);
+    /// `input_names` default to `x0`, `x1`, ...
+    fn feature_names_out(&self, _input_names: Option<&[String]>) -> Result<Vec<String>> {
+        Err(unsupported(self.kind(), "feature_names_out"))
     }
     /// Coefficients of a fitted linear model: one per feature, or
     /// classes × features (sklearn's `coef_`).
@@ -844,6 +881,28 @@ macro_rules! registry {
             let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
             let out = $body.ok_or_else(|| $crate::model::no_oob(stringify!($kind)))?;
             Ok($crate::model::Out::from(out.to_owned()))
+        }
+    };
+    (@cap $kind:ident, radius_neighbors, $m:ident, $x:ident, $r:ident, $body:expr) => {
+        fn radius_neighbors(
+            &self,
+            $x: ndarray::ArrayView2<f64>,
+            $r: Option<f64>,
+        ) -> anofox_ml_core::Result<Vec<(Vec<f64>, Vec<usize>)>> {
+            let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
+            Ok($body?
+                .into_iter()
+                .map(|row| row.into_iter().map(|(i, d)| (d, i)).unzip())
+                .collect())
+        }
+    };
+    (@cap $kind:ident, feature_names_out, $m:ident, $names:ident, $body:expr) => {
+        fn feature_names_out(
+            &self,
+            $names: Option<&[String]>,
+        ) -> anofox_ml_core::Result<Vec<String>> {
+            let $m = self.0.fitted.as_ref().ok_or_else(|| $crate::model::not_fitted(stringify!($kind)))?;
+            $body
         }
     };
     (@cap $kind:ident, embedding, $m:ident, $body:expr) => {
