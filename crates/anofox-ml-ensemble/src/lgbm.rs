@@ -2208,6 +2208,47 @@ impl TreeNode {
         }
     }
 
+    /// Number of leaves.
+    fn n_leaves(&self) -> usize {
+        match self {
+            TreeNode::Leaf { .. } | TreeNode::LinearLeaf { .. } => 1,
+            TreeNode::Internal { left, right, .. } => left.n_leaves() + right.n_leaves(),
+        }
+    }
+
+    /// Index of the leaf one binned row reaches, leaves numbered in
+    /// pre-order (left subtree first) from 0.
+    fn leaf_index_bins(&self, bins: &[u8]) -> usize {
+        let mut node = self;
+        let mut base = 0;
+        loop {
+            match node {
+                TreeNode::Leaf { .. } | TreeNode::LinearLeaf { .. } => return base,
+                TreeNode::Internal {
+                    feature,
+                    bin_threshold,
+                    missing_left,
+                    categorical_order,
+                    categorical_left,
+                    left,
+                    right,
+                } => {
+                    let mask = categorical_order.as_ref().map(|order| {
+                        categorical_left
+                            .get_or_init(|| categorical_left_mask(order, *bin_threshold))
+                            .as_slice()
+                    });
+                    if goes_left(bins[*feature], *bin_threshold, *missing_left, mask) {
+                        node = left;
+                    } else {
+                        base += left.n_leaves();
+                        node = right;
+                    }
+                }
+            }
+        }
+    }
+
     /// Prediction for one binned row.
     fn predict_bins(&self, bins: &[u8]) -> f64 {
         let mut node = self;
@@ -5209,6 +5250,25 @@ impl FitWeighted<f64> for LgbmRegressor {
 impl FittedLgbmRegressor {
     /// Predictions after each boosting iteration (sklearn's
     /// `staged_predict`); the last stage equals `predict`.
+    /// Leaf index of every row of `x` in every tree: an `n × n_estimators`
+    /// array (LightGBM's `predict(pred_leaf=True)`, with leaves numbered
+    /// `0..n_leaves` in pre-order rather than in LightGBM's creation order).
+    pub fn apply<'a>(&self, x: impl AsArray<'a, f64, Ix2>) -> Result<Array2<usize>> {
+        let x: ArrayView2<f64> = x.into();
+        if x.ncols() != self.n_features {
+            return Err(RustMlError::ShapeMismatch(format!(
+                "expected {} features, got {}",
+                self.n_features,
+                x.ncols()
+            )));
+        }
+        let binned = bin_matrix(x, &self.bins);
+        Ok(Array2::from_shape_fn(
+            (x.nrows(), self.trees.len()),
+            |(i, t)| self.trees[t].leaf_index_bins(row_of(&binned, i)),
+        ))
+    }
+
     pub fn staged_predict<'a>(
         &self,
         x: impl AsArray<'a, f64, Ix2>,
@@ -6830,6 +6890,28 @@ impl FittedLgbmClassifier {
                 proba
             }
         }))
+    }
+
+    /// Leaf index of every row of `x` in every tree: an
+    /// `n × (n_estimators · K)` array, stage-major (column `m · K + k` is the
+    /// class-`k` tree of iteration `m`; `K = 1` for two classes). Leaves are
+    /// numbered `0..n_leaves` in pre-order rather than in LightGBM's
+    /// creation order.
+    pub fn apply<'a>(&self, x: impl AsArray<'a, f64, Ix2>) -> Result<Array2<usize>> {
+        let x: ArrayView2<f64> = x.into();
+        if x.ncols() != self.n_features {
+            return Err(RustMlError::ShapeMismatch(format!(
+                "expected {} features, got {}",
+                self.n_features,
+                x.ncols()
+            )));
+        }
+        let binned = bin_matrix(x, &self.bins);
+        let k = self.tree_sets.len();
+        Ok(Array2::from_shape_fn(
+            (x.nrows(), self.n_estimators() * k),
+            |(i, col)| self.tree_sets[col % k][col / k].leaf_index_bins(row_of(&binned, i)),
+        ))
     }
 
     /// Raw scores after each boosting iteration (sklearn's

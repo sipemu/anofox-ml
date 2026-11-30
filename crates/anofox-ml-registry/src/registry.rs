@@ -909,6 +909,7 @@ registry! {
         config: trees::DecisionTreeClassifier = Default::default(),
         fitted: trees::FittedDecisionTreeClassifier<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.into_iter().map(|v| v as f64).collect::<Array1<f64>>()),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         feature_importances: |m| m.feature_importances(),
@@ -917,6 +918,7 @@ registry! {
         config: trees::DecisionTreeRegressor = Default::default(),
         fitted: trees::FittedDecisionTreeRegressor<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.into_iter().map(|v| v as f64).collect::<Array1<f64>>()),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
     }
@@ -925,12 +927,14 @@ registry! {
         config: trees::ExtraTreeRegressor = Default::default(),
         fitted: trees::FittedExtraTreeRegressor,
         fit: |c, x, y, w| c.fit(x, need_y(K, y)?, w),
+        apply: |m, x| m.apply(x).map(|l| l.into_iter().map(|v| v as f64).collect::<Array1<f64>>()),
         predict: |m, x| m.predict(x),
     }
     ExtraTreeClassifier {
         config: trees::ExtraTreeClassifier = Default::default(),
         fitted: trees::FittedExtraTreeClassifier,
         fit: |c, x, y, w| c.fit(x, need_y(K, y)?, w),
+        apply: |m, x| m.apply(x).map(|l| l.into_iter().map(|v| v as f64).collect::<Array1<f64>>()),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| m.predict_proba(x),
     }
@@ -945,6 +949,7 @@ registry! {
         config: ensemble::RandomForestClassifier = Default::default(),
         fitted: ensemble::FittedRandomForestClassifier<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         feature_importances: |m| m.feature_importances(),
@@ -954,6 +959,7 @@ registry! {
         config: ensemble::RandomForestRegressor = Default::default(),
         fitted: ensemble::FittedRandomForestRegressor<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
         oob_prediction: |m| m.oob_prediction(),
@@ -962,6 +968,7 @@ registry! {
         config: ensemble::ExtraTreesClassifier = Default::default(),
         fitted: ensemble::FittedExtraTreesClassifier<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| m.predict_proba(x),
         feature_importances: |m| m.feature_importances(),
@@ -970,6 +977,7 @@ registry! {
         config: ensemble::ExtraTreesRegressor = Default::default(),
         fitted: ensemble::FittedExtraTreesRegressor<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
     }
@@ -977,6 +985,7 @@ registry! {
         config: ensemble::GradientBoostingClassifier = Default::default(),
         fitted: ensemble::FittedGradientBoostingClassifier<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         decision_function: |m, x| m.decision_function(x),
@@ -990,6 +999,7 @@ registry! {
         config: ensemble::GradientBoostingRegressor = Default::default(),
         fitted: ensemble::FittedGradientBoostingRegressor<f64>,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
         staged_predict: |m, x| stages_to_columns(m.staged_predict(x)?),
@@ -1049,6 +1059,7 @@ registry! {
         config: ensemble::HistGradientBoostingClassifier = Default::default(),
         fitted: ensemble::FittedHistGradientBoostingClassifier,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         fit_with_validation: |c, x, y, w, xv, yv, wv| {
             c.fit_with_validation(x, need_y(K, y)?, w, xv, need_y(K, yv)?, wv)
         },
@@ -1065,6 +1076,7 @@ registry! {
         config: ensemble::HistGradientBoostingRegressor = Default::default(),
         fitted: ensemble::FittedHistGradientBoostingRegressor,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         fit_with_validation: |c, x, y, w, xv, yv, wv| {
             c.fit_with_validation(x, need_y(K, y)?, w, xv, need_y(K, yv)?, wv)
         },
@@ -1077,6 +1089,7 @@ registry! {
         config: ensemble::LgbmClassifier = Default::default(),
         fitted: ensemble::FittedLgbmClassifier,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| m.predict_proba(x),
         decision_function: |m, x| m.predict_raw(x),
@@ -1096,6 +1109,7 @@ registry! {
         config: ensemble::LgbmRegressor = Default::default(),
         fitted: ensemble::FittedLgbmRegressor,
         fit: |c, x, y, w| wsup(K, c, x, y, w),
+        apply: |m, x| m.apply(x).map(|l| l.mapv(|v| v as f64)),
         predict: |m, x| m.predict(x),
         feature_importances: |m| m.feature_importances(),
         staged_predict: |m, x| stages_to_columns(m.staged_predict(x)?),
@@ -1242,6 +1256,7 @@ registry! {
         predict_proba: |m, x| m.predict_proba(x),
         decision_function: |m, x| m.decision_function(x),
         transform: |m, x| m.transform(x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     FeatureUnion {
         config: crate::compose::FeatureUnionConfig = Default::default(),
@@ -1251,6 +1266,7 @@ registry! {
             c.fit(x, y)
         },
         transform: |m, x| m.transform(x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     ColumnTransformer {
         config: crate::compose::ColumnTransformerConfig = Default::default(),
@@ -1260,6 +1276,7 @@ registry! {
             c.fit(x, y)
         },
         transform: |m, x| m.transform(x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     StackingRegressor {
         config: crate::meta::StackingRegressorConfig = Default::default(),
@@ -1496,12 +1513,14 @@ registry! {
         fitted: neighbors::FittedNearestNeighbors,
         fit: |c, x, y, w| unsup(K, c, x, w),
         kneighbors: |m, x, k| m.kneighbors(x, k),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, crate::model::need_radius("NearestNeighbors", r)?),
     }
     RadiusNeighborsTransformer {
         config: neighbors::RadiusNeighborsTransformer = Default::default(),
         fitted: neighbors::FittedRadiusNeighborsTransformer,
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, r.unwrap_or(m.radius())),
     }
     KNeighborsTransformer {
         config: neighbors::KNeighborsTransformer = Default::default(),
@@ -1960,6 +1979,9 @@ registry! {
         fit: |c, x, y, w| sup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         predict_std: |m, x| m.predict_std(x),
+        predict_cov: |m, x| m.predict_cov(x).map(|(_, cov)| cov),
+        sample_y: |m, x, n, seed, _u| m.sample_y(x, n, seed),
+        log_marginal_likelihood_value: |m| m.log_marginal_likelihood_value(),
     }
     GaussianProcessClassifier {
         config: gp::MulticlassGaussianProcessClassifier =
@@ -1968,6 +1990,7 @@ registry! {
         fit: |c, x, y, w| sup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
+        log_marginal_likelihood_value: |m| m.log_marginal_likelihood_value(),
     }
 
     // ----------------------------------------------------- naive bayes
@@ -2025,6 +2048,7 @@ registry! {
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         kneighbors: |m, x, k| m.kneighbors(&x.to_owned(), k),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, crate::model::need_radius("KnnClassifier", r)?),
     }
     KnnRegressor {
         config: neighbors::KnnRegressor = Default::default(),
@@ -2032,6 +2056,7 @@ registry! {
         fit: |c, x, y, w| sup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         kneighbors: |m, x, k| m.kneighbors(&x.to_owned(), k),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, crate::model::need_radius("KnnRegressor", r)?),
     }
     RadiusNeighborsClassifier {
         config: neighbors::RadiusNeighborsClassifier = Default::default(),
@@ -2039,12 +2064,14 @@ registry! {
         fit: |c, x, y, w| sup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, r.unwrap_or(m.radius())),
     }
     RadiusNeighborsRegressor {
         config: neighbors::RadiusNeighborsRegressor = Default::default(),
         fitted: neighbors::FittedRadiusNeighborsRegressor<f64>,
         fit: |c, x, y, w| sup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, r.unwrap_or(m.radius())),
     }
     LocalOutlierFactor {
         config: neighbors::LocalOutlierFactor = neighbors::LocalOutlierFactor::new(20),
@@ -2120,6 +2147,7 @@ registry! {
         transform: |m, x| Transform::transform(m, x),
         inverse_transform: |m, x| InverseTransform::inverse_transform(m, x),
         partial_fit: |c, prev, x, y, w, cl| PartialFitUnsupervised::partial_fit_weighted_view(c, prev, x, w),
+        feature_names_out: |m, names| crate::model::one_to_one_names(m.n_features_in(), names),
     }
     MinMaxScaler {
         config: pre::MinMaxScaler<f64> = Default::default(),
@@ -2128,6 +2156,7 @@ registry! {
         transform: |m, x| Transform::transform(m, x),
         inverse_transform: |m, x| InverseTransform::inverse_transform(m, x),
         partial_fit: |c, prev, x, y, w, cl| PartialFitUnsupervised::partial_fit_weighted_view(c, prev, x, w),
+        feature_names_out: |m, names| crate::model::one_to_one_names(m.n_features_in(), names),
     }
     MaxAbsScaler {
         config: pre::MaxAbsScaler = Default::default(),
@@ -2136,6 +2165,7 @@ registry! {
         transform: |m, x| Transform::transform(m, x),
         inverse_transform: |m, x| InverseTransform::inverse_transform(m, x),
         partial_fit: |c, prev, x, y, w, cl| PartialFitUnsupervised::partial_fit_weighted_view(c, prev, x, w),
+        feature_names_out: |m, names| crate::model::one_to_one_names(m.n_features_in(), names),
     }
     RobustScaler {
         config: pre::RobustScaler = Default::default(),
@@ -2143,6 +2173,7 @@ registry! {
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
         inverse_transform: |m, x| InverseTransform::inverse_transform(m, x),
+        feature_names_out: |m, names| crate::model::one_to_one_names(m.n_features_in(), names),
     }
     Normalizer {
         config: pre::Normalizer = Default::default(),
@@ -2196,18 +2227,21 @@ registry! {
         fitted: pre::FittedRcsTransformer<f64>,
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     SplineTransformer {
         config: pre::SplineTransformer = Default::default(),
         fitted: pre::FittedSplineTransformer<f64>,
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     PolynomialFeatures {
         config: pre::PolynomialFeatures = Default::default(),
         fitted: pre::FittedPolynomialFeatures<f64>,
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     PowerTransformer {
         config: pre::PowerTransformer = Default::default(),
@@ -2314,6 +2348,7 @@ registry! {
         fitted: pre::FittedLatentDirichletAllocation,
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
+        perplexity: |m, x| m.perplexity(x),
     }
     SparseCoder {
         config: pre::SparseCoder = Default::default(),
@@ -2364,6 +2399,7 @@ registry! {
         inverse_transform: |m, x| m
             .inverse_transform(&x.to_owned())
             .map(|a| a.mapv(|v| v.unwrap_or(f64::NAN))),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     LabelEncoder {
         config: crate::encoders::LabelEncoderConfig = Default::default(),
@@ -2411,6 +2447,7 @@ registry! {
         fitted: neighbors::FittedKernelDensity,
         fit: |c, x, y, w| c.fit_weighted(x, w),
         score_samples: |m, x| m.score_samples(x),
+        sample: |m, n, seed| m.sample(n, seed),
     }
     Nystroem {
         config: pre::Nystroem = Default::default(),
@@ -2662,6 +2699,9 @@ registry! {
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         predict_log_proba: |m, x| PredictLogProba::predict_log_proba(m, x),
         score_samples: |m, x| m.score_samples(x),
+        bic: |m, x| m.bic(x),
+        aic: |m, x| m.aic(x),
+        sample: |m, n, seed| m.sample(n, seed).map(|(x, _)| x),
     }
     BayesianGaussianMixture {
         config: cluster::BayesianGaussianMixture = cluster::BayesianGaussianMixture::new(1),

@@ -15,6 +15,50 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
   (summary and `predict_interval` from the WLS fit), so it gets no kind of
   its own.
 
+### Registry: radius neighbours and feature names (#274, part 4)
+
+- `DynModel::radius_neighbors(x, radius)` for NearestNeighbors,
+  KnnClassifier / KnnRegressor (a radius is required) and the
+  RadiusNeighbors classifier, regressor and transformer (default: the fitted
+  radius): per row, the distances and training-row indices, nearest first.
+  `radius_neighbors_within(x, radius)` on those fitted types.
+- `DynModel::feature_names_out(input_names)` (sklearn's
+  `get_feature_names_out`) for PolynomialFeatures, SplineTransformer,
+  RcsTransformer, OneHotEncoder (`x0_1.0`, `x0_infrequent_sklearn`), the
+  Standard / MinMax / MaxAbs / Robust scalers (one-to-one) and the
+  composites: Pipeline chains its steps; FeatureUnion and ColumnTransformer
+  prefix `name__` (and `remainder__`). The composites take optional step
+  names (`FeatureUnion.names`, `ColumnStep.name`), by default sklearn's
+  lowercased kinds with `-1`, `-2` for repeats.
+- `FittedOneHotEncoder::feature_names_out`, `Category::label` (Python's
+  `str()` of a category) and `n_features_in()` on the four scalers.
+
+### Registry: Gaussian process, mixture, density and topic methods (#274, part 3)
+
+- `DynModel::predict_cov` (`n × n`), `sample_y(x, n_samples, seed)` and
+  `log_marginal_likelihood_value()` for GaussianProcessRegressor;
+  `log_marginal_likelihood_value()` for GaussianProcessClassifier (the mean
+  over its one-vs-rest models, as sklearn).
+- `DynModel::bic(x)` / `aic(x)` for GaussianMixture, `perplexity(x)` for
+  LatentDirichletAllocation, and `sample(n, seed)` for KernelDensity and
+  GaussianMixture.
+- `FittedGaussianMixture::sample(n, seed)`: multinomial component counts,
+  then `mean + L z` per component, grouped by component as sklearn returns
+  them (with its own random stream, so the draws are not numpy's).
+
+### Registry: leaf indices (#274, part 2)
+
+- `DynModel::apply` (sklearn's `apply`) for the decision trees, the single
+  ExtraTree kinds, the random forests, ExtraTrees, GradientBoosting,
+  HistGradientBoosting and Lgbm: an `n`-vector for one tree, `n × trees` for
+  a forest, `n × (stages · trees per stage)` (stage-major) for boosting.
+  Leaves are numbered `0..n_leaves` per tree in pre-order (sklearn gives node
+  ids, LightGBM its creation order); the single ExtraTree kinds give
+  sklearn's node ids.
+- `apply` on `FittedDecisionTreeClassifier`, the fitted forests,
+  GradientBoosting, `FittedLgbmRegressor` / `FittedLgbmClassifier` and the
+  HistGradientBoosting models.
+
 ### Registry: staged probabilities, decision functions, out-of-bag results (#274, part 1)
 
 - `DynModel::staged_predict_proba` and `staged_decision_function` for

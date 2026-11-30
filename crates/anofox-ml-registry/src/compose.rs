@@ -33,6 +33,49 @@ fn fit_step(
     Ok(RegistryFitted(model))
 }
 
+/// sklearn's `_name_estimators`: the lowercased kind, with `-1`, `-2`, ...
+/// on every kind that occurs more than once.
+fn default_names(kinds: &[String]) -> Vec<String> {
+    let lower: Vec<String> = kinds.iter().map(|k| k.to_lowercase()).collect();
+    let mut seen = std::collections::HashMap::<&str, usize>::new();
+    lower
+        .iter()
+        .map(|name| {
+            if lower.iter().filter(|n| *n == name).count() > 1 {
+                let k = seen.entry(name).or_insert(0);
+                *k += 1;
+                format!("{name}-{k}")
+            } else {
+                name.clone()
+            }
+        })
+        .collect()
+}
+
+/// The given step names (one per step, unique), or sklearn's defaults.
+fn step_names(given: Option<&[String]>, kinds: &[String]) -> Result<Vec<String>> {
+    match given {
+        None => Ok(default_names(kinds)),
+        Some(names) if names.len() != kinds.len() => Err(err(format!(
+            "{} names for {} steps",
+            names.len(),
+            kinds.len()
+        ))),
+        Some(names) => {
+            let unique: std::collections::HashSet<&String> = names.iter().collect();
+            if unique.len() != names.len() {
+                return Err(err("step names must be unique"));
+            }
+            Ok(names.to_vec())
+        }
+    }
+}
+
+/// Input feature names: the given ones, or `x0`, `x1`, ...
+fn input_names(given: Option<&[String]>, n: usize) -> Result<Vec<String>> {
+    crate::model::one_to_one_names(n, given)
+}
+
 fn hstack(blocks: &[Array2<f64>], n_rows: usize) -> Result<Array2<f64>> {
     if blocks.is_empty() {
         return Ok(Array2::zeros((n_rows, 0)));
@@ -107,6 +150,16 @@ impl PipelineFit {
     pub fn transform(&self, x: ArrayView2<f64>) -> Result<Out> {
         self.last().model().transform(self.through(x)?.view())
     }
+
+    /// Every step's output names fed to the next (sklearn's
+    /// `Pipeline.get_feature_names_out`).
+    pub fn feature_names_out(&self, names: Option<&[String]>) -> Result<Vec<String>> {
+        let mut current = names.map(<[String]>::to_vec);
+        for step in &self.steps {
+            current = Some(step.model().feature_names_out(current.as_deref())?);
+        }
+        Ok(current.unwrap_or_default())
+    }
 }
 
 /// sklearn's `FeatureUnion`: every transformer on all columns, their
@@ -116,12 +169,17 @@ impl PipelineFit {
 pub(crate) struct FeatureUnionConfig {
     pub transformer_list: Vec<EstimatorSpec>,
     pub transformer_weights: Option<Vec<f64>>,
+    /// One name per transformer, the prefixes of the output feature names
+    /// (`None`: sklearn's `make_union` names, the lowercased kinds).
+    pub names: Option<Vec<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct FeatureUnionFit {
     transformers: Vec<RegistryFitted>,
     weights: Option<Vec<f64>>,
+    #[serde(default)]
+    names: Vec<String>,
 }
 
 impl FeatureUnionConfig {
@@ -131,6 +189,12 @@ impl FeatureUnionConfig {
                 return Err(err("transformer_weights needs one weight per transformer"));
             }
         }
+        let kinds: Vec<String> = self
+            .transformer_list
+            .iter()
+            .map(|s| s.estimator.clone())
+            .collect();
+        let names = step_names(self.names.as_deref(), &kinds)?;
         let transformers = self
             .transformer_list
             .iter()
@@ -139,6 +203,7 @@ impl FeatureUnionConfig {
         Ok(FeatureUnionFit {
             transformers,
             weights: self.transformer_weights.clone(),
+            names,
         })
     }
 }
@@ -159,6 +224,18 @@ impl FeatureUnionFit {
             .collect::<Result<Vec<_>>>()?;
         hstack(&blocks, x.nrows())
     }
+
+    /// `name__feature` for every transformer's output names (sklearn's
+    /// `FeatureUnion.get_feature_names_out`).
+    pub fn feature_names_out(&self, names: Option<&[String]>) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for (t, name) in self.transformers.iter().zip(&self.names) {
+            for f in t.model().feature_names_out(names)? {
+                out.push(format!("{name}__{f}"));
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// One `ColumnTransformer` step: a transformer (or `None` for
@@ -168,6 +245,11 @@ pub(crate) struct ColumnStep {
     #[serde(default)]
     pub transformer: Option<EstimatorSpec>,
     pub columns: Vec<usize>,
+    /// The prefix of the step's output feature names (`None`: sklearn's
+    /// `make_column_transformer` name, the lowercased kind or
+    /// `passthrough`).
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// sklearn's `ColumnTransformer`: every step on its columns, the outputs
@@ -194,6 +276,8 @@ pub(crate) struct ColumnTransformerFit {
     steps: Vec<(Option<RegistryFitted>, Vec<usize>)>,
     remainder: Vec<usize>,
     n_features: usize,
+    #[serde(default)]
+    names: Vec<String>,
 }
 
 fn columns(x: ArrayView2<f64>, cols: &[usize]) -> Array2<f64> {
@@ -224,6 +308,23 @@ impl ColumnTransformerConfig {
                 )))
             }
         };
+        let kinds: Vec<String> = self
+            .transformers
+            .iter()
+            .map(|s| {
+                s.transformer
+                    .as_ref()
+                    .map_or_else(|| "passthrough".to_string(), |t| t.estimator.clone())
+            })
+            .collect();
+        // Given names win; the other steps keep sklearn's defaults.
+        let mut names = default_names(&kinds);
+        for (n, s) in names.iter_mut().zip(&self.transformers) {
+            if let Some(given) = &s.name {
+                n.clone_from(given);
+            }
+        }
+        let names = step_names(Some(&names), &kinds)?;
         let steps = self
             .transformers
             .iter()
@@ -249,6 +350,7 @@ impl ColumnTransformerConfig {
             steps,
             remainder,
             n_features: p,
+            names,
         })
     }
 }
@@ -274,5 +376,28 @@ impl ColumnTransformerFit {
             blocks.push(columns(x, &self.remainder));
         }
         hstack(&blocks, x.nrows())
+    }
+
+    /// `name__feature` for every step's output names on its columns, then
+    /// `remainder__feature` (sklearn's
+    /// `ColumnTransformer.get_feature_names_out`, verbose names).
+    pub fn feature_names_out(&self, names: Option<&[String]>) -> Result<Vec<String>> {
+        let input = input_names(names, self.n_features)?;
+        let pick = |cols: &[usize]| cols.iter().map(|&c| input[c].clone()).collect::<Vec<_>>();
+        let mut out = Vec::new();
+        for ((model, cols), name) in self.steps.iter().zip(&self.names) {
+            let step_in = pick(cols);
+            let step_out = match model {
+                Some(m) => m.model().feature_names_out(Some(&step_in))?,
+                None => step_in,
+            };
+            out.extend(step_out.into_iter().map(|f| format!("{name}__{f}")));
+        }
+        out.extend(
+            pick(&self.remainder)
+                .into_iter()
+                .map(|f| format!("remainder__{f}")),
+        );
+        Ok(out)
     }
 }

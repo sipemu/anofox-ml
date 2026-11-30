@@ -748,6 +748,253 @@ mod boosting_surface_tests {
     }
 
     #[test]
+    fn neighbor_kinds_give_radius_neighbors() {
+        // #274: every training row within the radius, nearest first, as a
+        // brute-force scan finds them.
+        let (x, y, labels) = data();
+        let q = x.slice(ndarray::s![..5, ..]).to_owned();
+        let brute = |r: f64| -> Vec<Vec<usize>> {
+            q.rows()
+                .into_iter()
+                .map(|qr| {
+                    let mut v: Vec<(f64, usize)> = x
+                        .rows()
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, xr)| ((&qr - &xr).mapv(|d| d * d).sum().sqrt(), i))
+                        .filter(|&(d, _)| d <= r)
+                        .collect();
+                    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    v.into_iter().map(|(_, i)| i).collect()
+                })
+                .collect()
+        };
+        for (kind, params, target) in [
+            ("NearestNeighbors", json!({}), None),
+            ("KnnClassifier", json!({}), Some(&labels)),
+            ("KnnRegressor", json!({}), Some(&y)),
+            (
+                "RadiusNeighborsRegressor",
+                json!({ "radius": 0.6 }),
+                Some(&y),
+            ),
+            (
+                "RadiusNeighborsClassifier",
+                json!({ "radius": 0.6 }),
+                Some(&labels),
+            ),
+            ("RadiusNeighborsTransformer", json!({ "radius": 0.6 }), None),
+        ] {
+            let mut m = super::make(kind, &params).unwrap();
+            m.fit(x.view(), target.map(|t| t.view()), None).unwrap();
+            assert!(m.capabilities().contains(&"radius_neighbors"), "{kind}");
+            let rows = m.radius_neighbors(q.view(), Some(0.6)).unwrap();
+            let want = brute(0.6);
+            for (i, (d, idx)) in rows.iter().enumerate() {
+                assert_eq!(idx, &want[i], "{kind} row {i}");
+                assert!(d.windows(2).all(|w| w[0] <= w[1]), "{kind}");
+            }
+            let fitted_radius = kind.starts_with("Radius");
+            assert_eq!(
+                m.radius_neighbors(q.view(), None).is_ok(),
+                fitted_radius,
+                "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn transformers_and_composites_give_feature_names() {
+        // #274: the names sklearn's get_feature_names_out gives for the same
+        // transformers.
+        let x = ndarray::array![[0.0, 1.0, 5.0], [1.0, 2.0, 6.0], [2.0, 1.0, 7.0]];
+        let x2 = x.slice(ndarray::s![.., ..2]).to_owned();
+        let names = |kind: &str, params: serde_json::Value, x: &Array2<f64>| {
+            let mut m = super::make(kind, &params).unwrap();
+            m.fit(x.view(), None, None).unwrap();
+            (
+                m.feature_names_out(None).unwrap(),
+                m.feature_names_out(Some(
+                    &["a".to_string(), "b".into(), "c".into()][..x.ncols()],
+                ))
+                .unwrap(),
+            )
+        };
+        let (plain, named) = names("PolynomialFeatures", json!({ "degree": 2 }), &x2);
+        assert_eq!(plain, ["1", "x0", "x1", "x0^2", "x0 x1", "x1^2"]);
+        assert_eq!(named, ["1", "a", "b", "a^2", "a b", "b^2"]);
+        let (plain, _) = names("OneHotEncoder", json!({}), &x2);
+        assert_eq!(plain, ["x0_0.0", "x0_1.0", "x0_2.0", "x1_1.0", "x1_2.0"]);
+        let (plain, named) = names("StandardScaler", json!({}), &x);
+        assert_eq!(plain, ["x0", "x1", "x2"]);
+        assert_eq!(named, ["a", "b", "c"]);
+
+        let scaler = json!({ "estimator": "StandardScaler" });
+        let poly =
+            json!({ "estimator": "PolynomialFeatures", "estimator_params": { "degree": 2 } });
+        let (plain, _) = names("Pipeline", json!({ "steps": [scaler, poly] }), &x2);
+        assert_eq!(plain, ["1", "x0", "x1", "x0^2", "x0 x1", "x1^2"]);
+        let (plain, _) = names(
+            "FeatureUnion",
+            json!({ "transformer_list": [scaler, poly] }),
+            &x2,
+        );
+        assert_eq!(
+            plain[..3],
+            [
+                "standardscaler__x0",
+                "standardscaler__x1",
+                "polynomialfeatures__1"
+            ]
+        );
+        let (plain, _) = names(
+            "FeatureUnion",
+            json!({ "transformer_list": [scaler, scaler], "names": ["s", "t"] }),
+            &x2,
+        );
+        assert_eq!(plain, ["s__x0", "s__x1", "t__x0", "t__x1"]);
+        let (plain, _) = names(
+            "FeatureUnion",
+            json!({ "transformer_list": [scaler, scaler] }),
+            &x2,
+        );
+        assert_eq!(plain[0], "standardscaler-1__x0");
+        let (_, named) = names(
+            "ColumnTransformer",
+            json!({
+                "transformers": [
+                    { "transformer": scaler, "columns": [0] },
+                    { "columns": [1], "name": "keep" }
+                ],
+                "remainder": "passthrough"
+            }),
+            &x,
+        );
+        assert_eq!(named, ["standardscaler__a", "keep__b", "remainder__c"]);
+
+        // A step without names makes the composite fail; so do bad inputs.
+        let pca = json!({ "estimator": "Pca" });
+        let mut m = super::make("Pipeline", &json!({ "steps": [pca] })).unwrap();
+        m.fit(x.view(), None, None).unwrap();
+        assert!(m.feature_names_out(None).is_err());
+        let mut sc = super::make("StandardScaler", &json!({})).unwrap();
+        sc.fit(x.view(), None, None).unwrap();
+        assert!(sc.feature_names_out(Some(&["a".to_string()])).is_err());
+    }
+
+    #[test]
+    fn gp_density_and_topic_methods() {
+        // #274: predict_cov / sample_y / log marginal likelihood, bic / aic,
+        // perplexity and sample, each checked against what defines it.
+        let (x, y, labels) = data();
+        let xs = x.slice(ndarray::s![..20, ..]).to_owned();
+        let ys = y.slice(ndarray::s![..20]).to_owned();
+        let mut gp = super::make("GaussianProcessRegressor", &json!({})).unwrap();
+        gp.fit(xs.view(), Some(ys.view()), None).unwrap();
+        let cov = a2(gp.predict_cov(xs.view()).unwrap());
+        assert_eq!(cov.dim(), (20, 20));
+        // The diagonal of the covariance is predict_std squared.
+        let std = a1(gp.predict_std(xs.view()).unwrap());
+        for i in 0..20 {
+            assert!((cov[[i, i]].max(0.0).sqrt() - std[i]).abs() < 1e-8, "{i}");
+        }
+        let draws = a2(gp.sample_y(xs.view(), 3, 7).unwrap());
+        assert_eq!(draws.dim(), (20, 3));
+        assert_eq!(draws, a2(gp.sample_y(xs.view(), 3, 7).unwrap()));
+        assert!(gp.log_marginal_likelihood_value().unwrap().is_finite());
+
+        let mut gpc = super::make("GaussianProcessClassifier", &json!({})).unwrap();
+        let ls = labels.slice(ndarray::s![..20]).to_owned();
+        gpc.fit(xs.view(), Some(ls.view()), None).unwrap();
+        assert!(gpc.log_marginal_likelihood_value().unwrap().is_finite());
+
+        let mut gmm = super::make("GaussianMixture", &json!({ "n_components": 2 })).unwrap();
+        gmm.fit(x.view(), None, None).unwrap();
+        let (bic, aic) = (gmm.bic(x.view()).unwrap(), gmm.aic(x.view()).unwrap());
+        let ll: f64 = a1(gmm.score_samples(x.view()).unwrap()).sum();
+        let n = x.nrows() as f64;
+        // 2 components x (4 means + 10 covariance terms) + 1 weight = 29.
+        assert!((bic - (-2.0 * ll + 29.0 * n.ln())).abs() < 1e-8, "{bic}");
+        assert!((aic - (-2.0 * ll + 2.0 * 29.0)).abs() < 1e-8, "{aic}");
+        let pts = a2(gmm.sample(50, 1).unwrap());
+        assert_eq!(pts.dim(), (50, 4));
+        assert_eq!(pts, a2(gmm.sample(50, 1).unwrap()));
+        // The draws have the mixture's mean (the training data's mean, which
+        // EM preserves).
+        let many = a2(gmm.sample(4000, 2).unwrap());
+        let (got, want) = (
+            many.mean_axis(ndarray::Axis(0)).unwrap(),
+            x.mean_axis(ndarray::Axis(0)).unwrap(),
+        );
+        for (g, w) in got.iter().zip(&want) {
+            assert!((g - w).abs() < 0.06, "sample mean {got} vs {want}");
+        }
+
+        let mut kde = super::make("KernelDensity", &json!({})).unwrap();
+        kde.fit(x.view(), None, None).unwrap();
+        assert_eq!(a2(kde.sample(10, 3).unwrap()).dim(), (10, 4));
+
+        let counts = x.mapv(|v| (3.0 * v.abs()).round());
+        let mut lda =
+            super::make("LatentDirichletAllocation", &json!({ "n_components": 2 })).unwrap();
+        lda.fit(counts.view(), None, None).unwrap();
+        assert!(lda.perplexity(counts.view()).unwrap() > 1.0);
+
+        let ols = fitted("OlsRegressor", "{}");
+        assert!(ols.sample(3, 0).is_err() && ols.bic(x.view()).is_err());
+    }
+
+    #[test]
+    fn tree_kinds_give_leaf_indices() {
+        // #274: one column per tree (stage-major for boosting); rows in the
+        // same leaf of a single tree get the same prediction.
+        let (x, ..) = data();
+        let mut kinds: Vec<(&str, &str, usize)> = SMALL
+            .iter()
+            .filter(|(k, _)| !k.starts_with("Bagging"))
+            .map(|&(k, p)| {
+                let cols = match k {
+                    k if k.starts_with("DecisionTree") => 1,
+                    k if k.starts_with("RandomForest") || k.starts_with("ExtraTrees") => 5,
+                    k if k.ends_with("Classifier") => 6 * 3, // three classes
+                    _ => 6,
+                };
+                (k, p, cols)
+            })
+            .collect();
+        kinds.push(("ExtraTreeRegressor", "{}", 1));
+        kinds.push(("ExtraTreeClassifier", "{}", 1));
+        for (kind, params, cols) in kinds {
+            let m = fitted(kind, params);
+            assert!(m.capabilities().contains(&"apply"), "{kind}");
+            let leaves = match m.apply(x.view()).unwrap() {
+                Out::A1(a) => a.insert_axis(ndarray::Axis(1)),
+                Out::A2(a) => a,
+            };
+            assert_eq!(leaves.dim(), (x.nrows(), cols), "{kind}");
+            assert!(
+                leaves.iter().all(|&v| v >= 0.0 && v.fract() == 0.0),
+                "{kind}"
+            );
+            if cols == 1 {
+                let pred = match m.predict(x.view()).unwrap() {
+                    Out::A1(a) => a,
+                    Out::A2(_) => panic!("{kind}"),
+                };
+                for i in 0..x.nrows() {
+                    for j in 0..i {
+                        if leaves[[i, 0]] == leaves[[j, 0]] {
+                            assert_eq!(pred[i], pred[j], "{kind}: rows {i}, {j}");
+                        }
+                    }
+                }
+            }
+        }
+        let ols = fitted("OlsRegressor", "{}");
+        assert!(ols.apply(x.view()).is_err());
+    }
+
+    #[test]
     fn regression_summaries_survive_the_registry() {
         // #274: with inference, the coefficient table is in the fitted JSON
         // and survives to_bytes / load, for OLS (weighted: WLS), logistic

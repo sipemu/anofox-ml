@@ -2,7 +2,7 @@ use anofox_ml_core::{Fit, Float, Predict, PredictProba, Result, RustMlError};
 use ndarray::{Array1, Array2, ArrayView1, ArrayView2, AsArray, Ix2};
 
 use crate::distance::DistanceMetric;
-use crate::index::{NeighborAlgorithm, NeighborIndex};
+use crate::index::{NeighborAlgorithm, NeighborIndex, RadiusNeighbors};
 
 /// Weighting strategy for KNN.
 #[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
@@ -179,6 +179,17 @@ pub(crate) fn argmax_first<F: Float>(values: impl Iterator<Item = F>) -> usize {
 }
 
 impl<F: Float> FittedKnnClassifier<F> {
+    /// Training samples within distance `radius` (inclusive) of every row
+    /// of `x`, as `(index, distance)` sorted by distance (sklearn's
+    /// `radius_neighbors(X, radius, sort_results=True)`).
+    pub fn radius_neighbors_within<'a>(
+        &self,
+        x: impl AsArray<'a, F, Ix2>,
+        radius: F,
+    ) -> Result<RadiusNeighbors<F>> {
+        self.index.radius_neighbors(x, radius)
+    }
+
     /// Sorted class labels (columns of [`predict_proba`](Self::predict_proba)).
     pub fn classes(&self) -> &[F] {
         &self.classes

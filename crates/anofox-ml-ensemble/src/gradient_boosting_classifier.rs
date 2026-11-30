@@ -515,6 +515,32 @@ impl<F: Float> Predict<F> for FittedGradientBoostingClassifier<F> {
 impl<F: Float> FittedGradientBoostingClassifier<F> {
     /// Raw scores after each round (sklearn's `staged_decision_function`);
     /// the last equals [`Self::decision_function`].
+    /// Leaf index of every row of `x` in every tree: an
+    /// `n × (n_estimators · K)` array, stage-major (column `m · K + k` is the
+    /// class-`k` tree of stage `m`; `K = 1` for two classes). sklearn's
+    /// `apply` flattened, with leaves numbered `0..n_leaves` in pre-order
+    /// rather than by node id.
+    pub fn apply<'a>(&self, x: impl AsArray<'a, F, Ix2>) -> Result<Array2<usize>> {
+        let x: ArrayView2<F> = x.into();
+        if x.ncols() != self.n_features {
+            return Err(RustMlError::ShapeMismatch(format!(
+                "expected {} features, got {}",
+                self.n_features,
+                x.ncols()
+            )));
+        }
+        let k = self.tree_sets.len();
+        let mut out = Array2::<usize>::zeros((x.nrows(), self.n_estimators() * k));
+        for (c, trees) in self.tree_sets.iter().enumerate() {
+            for (m, tree) in trees.iter().enumerate() {
+                for (i, leaf) in tree.apply(x)?.into_iter().enumerate() {
+                    out[[i, m * k + c]] = leaf;
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn staged_decision_function<'a>(
         &self,
         x: impl AsArray<'a, F, Ix2>,

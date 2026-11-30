@@ -821,6 +821,12 @@ impl FittedHistGradientBoostingRegressor {
         self.inner.n_estimators()
     }
 
+    /// Leaf index of every row of `x` in every tree, `n × n_estimators`
+    /// (leaves numbered `0..n_leaves` in pre-order).
+    pub fn apply<'a>(&self, x: impl AsArray<'a, f64, Ix2>) -> Result<Array2<usize>> {
+        self.inner.apply(x)
+    }
+
     /// Predictions after each iteration (sklearn's `staged_predict`).
     pub fn staged_predict<'a>(
         &self,
@@ -861,6 +867,13 @@ impl FittedHistGradientBoostingClassifier {
     pub fn predict_proba<'a>(&self, x: impl AsArray<'a, f64, Ix2>) -> Result<Array2<f64>> {
         let x: ArrayView2<f64> = x.into();
         self.inner.predict_proba(x.view())
+    }
+
+    /// Leaf index of every row of `x` in every tree,
+    /// `n × (n_estimators · K)`, stage-major (leaves numbered `0..n_leaves`
+    /// in pre-order).
+    pub fn apply<'a>(&self, x: impl AsArray<'a, f64, Ix2>) -> Result<Array2<usize>> {
+        self.inner.apply(x)
     }
 
     /// Raw scores (sklearn's `decision_function`): one column for two

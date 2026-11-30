@@ -140,6 +140,11 @@ impl<F: Float> InverseTransform<F> for FittedRobustScaler<F> {
 }
 
 impl<F: Float> FittedRobustScaler<F> {
+    /// Number of features seen in fit (sklearn's `n_features_in_`).
+    pub fn n_features_in(&self) -> usize {
+        self.median.len()
+    }
+
     /// Return the median per feature.
     pub fn median(&self) -> &Array1<F> {
         &self.median
