@@ -22,6 +22,16 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
   the whole similarity matrix (diagonal included), not of its off-diagonal
   entries.
 
+### learning_curve sizes match scikit-learn (#275)
+
+- `learning_curve` / `learning_curve_with_splits`: a fractional training
+  size is truncated (and clipped to `[1, n_max]`), as in sklearn's
+  `_translate_train_sizes`, instead of rounded up: 0.5 of 225 rows is now
+  112, not 113. The sizes come from the first fold's training set and are
+  used for every fold (before, each fold computed its own). The seeded
+  shuffle of each fold's training indices stays and is now documented as a
+  deliberate difference from sklearn's `shuffle=False`.
+
 ## [0.7.0] - 2026-11-21
 
 The scikit-learn 1.8 parity tracker (#262) is complete. Every estimator in

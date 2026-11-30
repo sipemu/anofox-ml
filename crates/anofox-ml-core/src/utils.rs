@@ -1388,7 +1388,16 @@ pub fn cross_val_score_weighted_with_splits<F: Float>(
 ///
 /// Returns `(train_sizes_abs, train_scores, test_scores)` where the outer
 /// Vecs have length `train_sizes.len()` and the inner ones one score per fold.
-/// `train_sizes_abs` is computed from the first fold's training-set size.
+/// As in scikit-learn, `train_sizes_abs` is `frac · n_max` truncated and
+/// clipped to `[1, n_max]`, with `n_max` the first fold's training-set size,
+/// and every fold trains on that many rows (a shorter fold on all of its
+/// rows).
+///
+/// Differences from scikit-learn's `learning_curve`: the prefixes are taken
+/// from a seeded shuffle of each fold's training indices (sklearn's default
+/// `shuffle=False` takes the first rows, which are single-class prefixes on
+/// class-sorted data), and repeated sizes are kept, in the given order,
+/// rather than reduced with `np.unique`.
 pub fn learning_curve<F: Float>(
     x: &Array2<F>,
     y: &Array1<F>,
@@ -1438,26 +1447,27 @@ pub fn learning_curve_with_splits<F: Float>(
     validate_splits(splits, x.nrows(), false)?;
 
     let n_splits = splits.len();
-    let mut train_sizes_abs = Vec::with_capacity(train_sizes.len());
+    // sklearn's `_translate_train_sizes`: `frac · n_max` truncated and
+    // clipped to [1, n_max], with `n_max` the first fold's training size;
+    // the same sizes are used for every fold.
+    let n_max = splits[0].0.len();
+    let train_sizes_abs: Vec<usize> = train_sizes
+        .iter()
+        .map(|&frac| ((frac * n_max as f64) as usize).clamp(1, n_max))
+        .collect();
     let mut all_train_scores: Vec<Vec<F>> = vec![Vec::with_capacity(n_splits); train_sizes.len()];
     let mut all_test_scores: Vec<Vec<F>> = vec![Vec::with_capacity(n_splits); train_sizes.len()];
     // Decorrelate the prefix shuffle from the splitter's own use of `seed`.
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed ^ 0x9E37_79B9_7F4A_7C15);
 
-    for (fold, (train_indices, test_indices)) in splits.iter().enumerate() {
+    for (train_indices, test_indices) in splits {
         let x_test = select_rows(x, test_indices);
         let y_test = select_elements(y, test_indices);
         let mut perm = train_indices.clone();
         perm.shuffle(&mut rng);
 
-        for (si, &frac) in train_sizes.iter().enumerate() {
-            let n_train = ((perm.len() as f64 * frac).ceil() as usize)
-                .max(1)
-                .min(perm.len());
-            if fold == 0 {
-                train_sizes_abs.push(n_train);
-            }
-            let sub_train = &perm[..n_train];
+        for (si, &n_train) in train_sizes_abs.iter().enumerate() {
+            let sub_train = &perm[..n_train.min(perm.len())];
             let x_train = select_rows(x, sub_train);
             let y_train = select_elements(y, sub_train);
 
@@ -2801,6 +2811,52 @@ mod tests {
         let bad: Vec<CvSplit> = vec![(vec![0], vec![99])];
         assert!(cross_val_score_with_splits(&x, &y, &bad, predict_mean, neg_mse).is_err());
         assert!(cross_val_score_with_splits(&x, &y, &[], predict_mean, neg_mse).is_err());
+    }
+
+    #[test]
+    fn test_learning_curve_sizes_truncate_like_sklearn() {
+        // #275: 300 rows, 4 folds (225 training rows each). sklearn's
+        // `_translate_train_sizes` truncates `frac * n_max` and clips it to
+        // [1, n_max]: [0.5, 1.0] -> [112, 225]; 0.1 -> 22, 0.7 -> 157, and
+        // 0.001 -> 0 -> 1.
+        let (x, y) = continuous_xy(300);
+        let splits = k_fold(300, 4).unwrap();
+        let (sizes, _, _) =
+            learning_curve_with_splits(&x, &y, &splits, 0, &[0.5, 1.0], predict_mean, neg_mse)
+                .unwrap();
+        assert_eq!(sizes, vec![112, 225]);
+        let (sizes, _, _) = learning_curve_with_splits(
+            &x,
+            &y,
+            &splits,
+            0,
+            &[0.001, 0.1, 0.7],
+            predict_mean,
+            neg_mse,
+        )
+        .unwrap();
+        assert_eq!(sizes, vec![1, 22, 157]);
+    }
+
+    #[test]
+    fn test_learning_curve_sizes_from_first_fold() {
+        // sklearn takes the absolute sizes from the first fold's training set
+        // and uses them for every fold (a shorter fold gives its whole set).
+        let (x, y) = continuous_xy(10);
+        let splits: Vec<CvSplit> = vec![
+            ((0..8).collect(), vec![8, 9]),
+            ((0..6).collect(), vec![6, 7, 8, 9]),
+        ];
+        let seen = std::cell::RefCell::new(Vec::new());
+        let fit_predict = |xt: &Array2<f64>, _yt: &Array1<f64>, x_te: &Array2<f64>| {
+            seen.borrow_mut().push(xt.nrows());
+            Ok(Array1::zeros(x_te.nrows()))
+        };
+        let (sizes, _, _) =
+            learning_curve_with_splits(&x, &y, &splits, 0, &[0.5, 1.0], fit_predict, neg_mse)
+                .unwrap();
+        assert_eq!(sizes, vec![4, 8]);
+        assert_eq!(seen.into_inner(), vec![4, 8, 4, 6]);
     }
 
     #[test]
