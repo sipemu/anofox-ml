@@ -165,6 +165,11 @@ impl<F: Float> InverseTransform<F> for FittedMinMaxScaler<F> {
 }
 
 impl<F: Float> FittedMinMaxScaler<F> {
+    /// Number of features seen in fit (sklearn's `n_features_in_`).
+    pub fn n_features_in(&self) -> usize {
+        self.data_min.len()
+    }
+
     pub fn data_min(&self) -> &Array1<F> {
         &self.data_min
     }

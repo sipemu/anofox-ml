@@ -4,11 +4,11 @@
 //! [`KNeighborsTransformer`](crate::KNeighborsTransformer)).
 
 use anofox_ml_core::{FitUnsupervised, Result, RustMlError, Transform};
-use ndarray::{Array2, ArrayView2};
+use ndarray::{Array2, ArrayView2, AsArray, Ix2};
 use serde::{Deserialize, Serialize};
 
 use crate::distance::DistanceMetric;
-use crate::index::{NeighborAlgorithm, NeighborIndex};
+use crate::index::{NeighborAlgorithm, NeighborIndex, RadiusNeighbors};
 use crate::kneighbors_transformer::GraphMode;
 
 /// sklearn's `NearestNeighbors`: the training rows indexed for neighbour
@@ -65,6 +65,17 @@ impl FitUnsupervised<f64> for NearestNeighbors {
 }
 
 impl FittedNearestNeighbors {
+    /// Training samples within distance `radius` (inclusive) of every row
+    /// of `x`, as `(index, distance)` sorted by distance (sklearn's
+    /// `radius_neighbors(X, radius, sort_results=True)`).
+    pub fn radius_neighbors_within<'a>(
+        &self,
+        x: impl AsArray<'a, f64, Ix2>,
+        radius: f64,
+    ) -> Result<RadiusNeighbors<f64>> {
+        self.index.radius_neighbors(x, radius)
+    }
+
     /// Distances and training indices of the `k` (default `n_neighbors`)
     /// nearest training rows of every row of `x`, nearest first.
     pub fn kneighbors(
@@ -127,6 +138,24 @@ impl FitUnsupervised<f64> for RadiusNeighborsTransformer {
             mode: self.mode,
             radius: self.radius,
         })
+    }
+}
+
+impl FittedRadiusNeighborsTransformer {
+    /// Training samples within distance `radius` (inclusive) of every row
+    /// of `x`, as `(index, distance)` sorted by distance (sklearn's
+    /// `radius_neighbors(X, radius, sort_results=True)`).
+    pub fn radius_neighbors_within<'a>(
+        &self,
+        x: impl AsArray<'a, f64, Ix2>,
+        radius: f64,
+    ) -> Result<RadiusNeighbors<f64>> {
+        self.index.radius_neighbors(x, radius)
+    }
+
+    /// The fitted radius.
+    pub fn radius(&self) -> f64 {
+        self.radius
     }
 }
 

@@ -21,6 +21,12 @@ pub trait Category: Clone + std::fmt::Debug {
     fn is_missing(&self) -> bool {
         false
     }
+
+    /// The category as Python's `str()` prints it (sklearn's output feature
+    /// names).
+    fn label(&self) -> String {
+        format!("{self:?}")
+    }
 }
 
 macro_rules! impl_category_ord {
@@ -32,7 +38,27 @@ macro_rules! impl_category_ord {
         })*
     };
 }
-impl_category_ord!(usize, u8, u16, u32, u64, isize, i8, i16, i32, i64, bool, String);
+impl_category_ord!(usize, u8, u16, u32, u64, isize, i8, i16, i32, i64);
+
+impl Category for bool {
+    fn cmp_category(&self, other: &Self) -> Ordering {
+        self.cmp(other)
+    }
+
+    fn label(&self) -> String {
+        if *self { "True" } else { "False" }.into()
+    }
+}
+
+impl Category for String {
+    fn cmp_category(&self, other: &Self) -> Ordering {
+        self.cmp(other)
+    }
+
+    fn label(&self) -> String {
+        self.clone()
+    }
+}
 
 impl Category for f64 {
     fn cmp_category(&self, other: &Self) -> Ordering {
@@ -41,6 +67,15 @@ impl Category for f64 {
 
     fn is_missing(&self) -> bool {
         self.is_nan()
+    }
+
+    /// `1.0`, `0.5`, `nan`, `inf`, as Python prints floats.
+    fn label(&self) -> String {
+        if self.is_nan() {
+            "nan".into()
+        } else {
+            format!("{self:?}")
+        }
     }
 }
 
@@ -51,6 +86,15 @@ impl Category for f32 {
 
     fn is_missing(&self) -> bool {
         self.is_nan()
+    }
+
+    /// `1.0`, `0.5`, `nan`, `inf`, as Python prints floats.
+    fn label(&self) -> String {
+        if self.is_nan() {
+            "nan".into()
+        } else {
+            format!("{self:?}")
+        }
     }
 }
 
@@ -508,6 +552,41 @@ impl<T: Category> FittedOneHotEncoder<T> {
     }
 
     /// Return the total number of output columns after one-hot encoding.
+    /// Output column names (sklearn's `get_feature_names_out`):
+    /// `{feature}_{category}` per kept output column, with
+    /// `{feature}_infrequent_sklearn` for the infrequent bucket. `input_names`
+    /// default to `x0`, `x1`, ...
+    pub fn feature_names_out(&self, input_names: Option<&[String]>) -> Result<Vec<String>> {
+        let n = self.columns.len();
+        if let Some(names) = input_names {
+            if names.len() != n {
+                return Err(RustMlError::ShapeMismatch(format!(
+                    "{} input names for {n} features",
+                    names.len()
+                )));
+            }
+        }
+        let mut out = Vec::new();
+        for (j, col) in self.columns.iter().enumerate() {
+            let feature = input_names.map_or_else(|| format!("x{j}"), |n| n[j].clone());
+            let mut slots: Vec<Option<String>> = vec![None; col.n_slots];
+            for (k, cat) in col.categories.iter().enumerate() {
+                if !col.infrequent[k] {
+                    slots[col.slot_of[k]] = Some(format!("{feature}_{}", cat.label()));
+                }
+            }
+            if let Some(slot) = col.infrequent_slot {
+                slots[slot] = Some(format!("{feature}_infrequent_sklearn"));
+            }
+            for (slot, name) in slots.into_iter().enumerate() {
+                if Some(slot) != col.drop_slot {
+                    out.push(name.unwrap_or_default());
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn n_output_features(&self) -> usize {
         self.columns.iter().map(|c| c.n_outputs()).sum()
     }

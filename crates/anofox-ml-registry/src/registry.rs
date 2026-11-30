@@ -1256,6 +1256,7 @@ registry! {
         predict_proba: |m, x| m.predict_proba(x),
         decision_function: |m, x| m.decision_function(x),
         transform: |m, x| m.transform(x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     FeatureUnion {
         config: crate::compose::FeatureUnionConfig = Default::default(),
@@ -1265,6 +1266,7 @@ registry! {
             c.fit(x, y)
         },
         transform: |m, x| m.transform(x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     ColumnTransformer {
         config: crate::compose::ColumnTransformerConfig = Default::default(),
@@ -1274,6 +1276,7 @@ registry! {
             c.fit(x, y)
         },
         transform: |m, x| m.transform(x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     StackingRegressor {
         config: crate::meta::StackingRegressorConfig = Default::default(),
@@ -1510,12 +1513,14 @@ registry! {
         fitted: neighbors::FittedNearestNeighbors,
         fit: |c, x, y, w| unsup(K, c, x, w),
         kneighbors: |m, x, k| m.kneighbors(x, k),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, crate::model::need_radius("NearestNeighbors", r)?),
     }
     RadiusNeighborsTransformer {
         config: neighbors::RadiusNeighborsTransformer = Default::default(),
         fitted: neighbors::FittedRadiusNeighborsTransformer,
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, r.unwrap_or(m.radius())),
     }
     KNeighborsTransformer {
         config: neighbors::KNeighborsTransformer = Default::default(),
@@ -2039,6 +2044,7 @@ registry! {
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
         kneighbors: |m, x, k| m.kneighbors(&x.to_owned(), k),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, crate::model::need_radius("KnnClassifier", r)?),
     }
     KnnRegressor {
         config: neighbors::KnnRegressor = Default::default(),
@@ -2046,6 +2052,7 @@ registry! {
         fit: |c, x, y, w| sup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         kneighbors: |m, x, k| m.kneighbors(&x.to_owned(), k),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, crate::model::need_radius("KnnRegressor", r)?),
     }
     RadiusNeighborsClassifier {
         config: neighbors::RadiusNeighborsClassifier = Default::default(),
@@ -2053,12 +2060,14 @@ registry! {
         fit: |c, x, y, w| sup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
         predict_proba: |m, x| PredictProba::predict_proba(m, x),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, r.unwrap_or(m.radius())),
     }
     RadiusNeighborsRegressor {
         config: neighbors::RadiusNeighborsRegressor = Default::default(),
         fitted: neighbors::FittedRadiusNeighborsRegressor<f64>,
         fit: |c, x, y, w| sup(K, c, x, y, w),
         predict: |m, x| m.predict(x),
+        radius_neighbors: |m, x, r| m.radius_neighbors_within(x, r.unwrap_or(m.radius())),
     }
     LocalOutlierFactor {
         config: neighbors::LocalOutlierFactor = neighbors::LocalOutlierFactor::new(20),
@@ -2134,6 +2143,7 @@ registry! {
         transform: |m, x| Transform::transform(m, x),
         inverse_transform: |m, x| InverseTransform::inverse_transform(m, x),
         partial_fit: |c, prev, x, y, w, cl| PartialFitUnsupervised::partial_fit_weighted_view(c, prev, x, w),
+        feature_names_out: |m, names| crate::model::one_to_one_names(m.n_features_in(), names),
     }
     MinMaxScaler {
         config: pre::MinMaxScaler<f64> = Default::default(),
@@ -2142,6 +2152,7 @@ registry! {
         transform: |m, x| Transform::transform(m, x),
         inverse_transform: |m, x| InverseTransform::inverse_transform(m, x),
         partial_fit: |c, prev, x, y, w, cl| PartialFitUnsupervised::partial_fit_weighted_view(c, prev, x, w),
+        feature_names_out: |m, names| crate::model::one_to_one_names(m.n_features_in(), names),
     }
     MaxAbsScaler {
         config: pre::MaxAbsScaler = Default::default(),
@@ -2150,6 +2161,7 @@ registry! {
         transform: |m, x| Transform::transform(m, x),
         inverse_transform: |m, x| InverseTransform::inverse_transform(m, x),
         partial_fit: |c, prev, x, y, w, cl| PartialFitUnsupervised::partial_fit_weighted_view(c, prev, x, w),
+        feature_names_out: |m, names| crate::model::one_to_one_names(m.n_features_in(), names),
     }
     RobustScaler {
         config: pre::RobustScaler = Default::default(),
@@ -2157,6 +2169,7 @@ registry! {
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
         inverse_transform: |m, x| InverseTransform::inverse_transform(m, x),
+        feature_names_out: |m, names| crate::model::one_to_one_names(m.n_features_in(), names),
     }
     Normalizer {
         config: pre::Normalizer = Default::default(),
@@ -2210,18 +2223,21 @@ registry! {
         fitted: pre::FittedRcsTransformer<f64>,
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     SplineTransformer {
         config: pre::SplineTransformer = Default::default(),
         fitted: pre::FittedSplineTransformer<f64>,
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     PolynomialFeatures {
         config: pre::PolynomialFeatures = Default::default(),
         fitted: pre::FittedPolynomialFeatures<f64>,
         fit: |c, x, y, w| unsup(K, c, x, w),
         transform: |m, x| Transform::transform(m, x),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     PowerTransformer {
         config: pre::PowerTransformer = Default::default(),
@@ -2379,6 +2395,7 @@ registry! {
         inverse_transform: |m, x| m
             .inverse_transform(&x.to_owned())
             .map(|a| a.mapv(|v| v.unwrap_or(f64::NAN))),
+        feature_names_out: |m, names| m.feature_names_out(names),
     }
     LabelEncoder {
         config: crate::encoders::LabelEncoderConfig = Default::default(),

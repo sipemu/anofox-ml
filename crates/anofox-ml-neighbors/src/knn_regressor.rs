@@ -1,8 +1,8 @@
 use anofox_ml_core::{Fit, Float, Predict, Result};
-use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
+use ndarray::{Array1, Array2, ArrayView1, ArrayView2, AsArray, Ix2};
 
 use crate::distance::DistanceMetric;
-use crate::index::{NeighborAlgorithm, NeighborIndex};
+use crate::index::{NeighborAlgorithm, NeighborIndex, RadiusNeighbors};
 use crate::knn_classifier::{check_knn_fit, neighbor_weights, WeightFunction};
 
 /// KNN regressor parameters (unfitted state).
@@ -104,6 +104,17 @@ impl<F: Float + Send + Sync> Predict<F> for FittedKnnRegressor<F> {
 }
 
 impl<F: Float> FittedKnnRegressor<F> {
+    /// Training samples within distance `radius` (inclusive) of every row
+    /// of `x`, as `(index, distance)` sorted by distance (sklearn's
+    /// `radius_neighbors(X, radius, sort_results=True)`).
+    pub fn radius_neighbors_within<'a>(
+        &self,
+        x: impl AsArray<'a, F, Ix2>,
+        radius: F,
+    ) -> Result<RadiusNeighbors<F>> {
+        self.index.radius_neighbors(x, radius)
+    }
+
     /// The neighbour index.
     pub fn index(&self) -> &NeighborIndex<F> {
         &self.index

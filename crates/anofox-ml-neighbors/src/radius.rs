@@ -105,6 +105,22 @@ impl<F: Float> Fit<F> for RadiusNeighborsClassifier {
 }
 
 impl<F: Float> FittedRadiusNeighborsClassifier<F> {
+    /// Training samples within distance `radius` (inclusive) of every row
+    /// of `x`, as `(index, distance)` sorted by distance (sklearn's
+    /// `radius_neighbors(X, radius, sort_results=True)`).
+    pub fn radius_neighbors_within<'a>(
+        &self,
+        x: impl AsArray<'a, F, Ix2>,
+        radius: F,
+    ) -> Result<RadiusNeighbors<F>> {
+        self.index.radius_neighbors(x, radius)
+    }
+
+    /// The fitted radius.
+    pub fn radius(&self) -> F {
+        self.radius
+    }
+
     /// Sorted class labels (columns of [`predict_proba`](Self::predict_proba)).
     pub fn classes(&self) -> &[F] {
         &self.classes
@@ -247,6 +263,22 @@ impl<F: Float> Fit<F> for RadiusNeighborsRegressor {
 }
 
 impl<F: Float> FittedRadiusNeighborsRegressor<F> {
+    /// Training samples within distance `radius` (inclusive) of every row
+    /// of `x`, as `(index, distance)` sorted by distance (sklearn's
+    /// `radius_neighbors(X, radius, sort_results=True)`).
+    pub fn radius_neighbors_within<'a>(
+        &self,
+        x: impl AsArray<'a, F, Ix2>,
+        radius: F,
+    ) -> Result<RadiusNeighbors<F>> {
+        self.index.radius_neighbors(x, radius)
+    }
+
+    /// The fitted radius.
+    pub fn radius(&self) -> F {
+        self.radius
+    }
+
     /// Training samples within the radius of every row of `x`.
     pub fn radius_neighbors<'a>(&self, x: impl AsArray<'a, F, Ix2>) -> Result<RadiusNeighbors<F>> {
         let x: ArrayView2<F> = x.into();
