@@ -3632,6 +3632,12 @@ pub struct LgbmRegressor {
     /// Parameters of the ranking objectives.
     #[serde(default)]
     pub ranking: LgbmRankingParams,
+    /// Start boosting from the objective's average (LightGBM's
+    /// `boost_from_average`, default `true`): the mean, the median /
+    /// percentile, or `ln(mean)` for the log-link objectives. `false`
+    /// starts every row from a raw score of 0, as LightGBM.
+    #[serde(default = "default_true")]
+    pub boost_from_average: bool,
     /// sklearn's numerics instead of LightGBM's: float32 gradients and
     /// hessians, its L1 / quantile gradient at ties (prediction == target
     /// counts as below), split search (see `find_best_split`), weighted
@@ -3687,11 +3693,19 @@ impl LgbmRegressor {
             linear_tree: false,
             linear_lambda: 0.0,
             ranking: LgbmRankingParams::default(),
+            boost_from_average: true,
             sklearn_compat: false,
             interaction_cst: Vec::new(),
             feature_fraction_per_split: 1.0,
             feature_subsample_seed: 0,
         }
+    }
+
+    /// Start from the objective's average (`true`, LightGBM's default) or
+    /// from a raw score of 0 (LightGBM's `boost_from_average = false`).
+    pub fn with_boost_from_average(mut self, boost_from_average: bool) -> Self {
+        self.boost_from_average = boost_from_average;
+        self
     }
 
     /// A ranker: LambdaRank with NDCG (LightGBM's `LGBMRanker`); fit with
@@ -4820,7 +4834,11 @@ impl LgbmRegressor {
             let m = init.iter().sum::<f64>() / n as f64;
             (m, init.to_vec())
         } else {
-            let b = regression_baseline(&y_vec, sample_weight, self.objective, self.sklearn_compat);
+            let b = if self.boost_from_average {
+                regression_baseline(&y_vec, sample_weight, self.objective, self.sklearn_compat)
+            } else {
+                0.0
+            };
             (b, vec![b; n])
         };
 

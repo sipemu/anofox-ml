@@ -149,6 +149,9 @@ fn lgbm_matches_lightgbm() {
             if let Some(g) = p["min_split_gain"].as_f64() {
                 m = m.with_min_split_gain(g);
             }
+            if let Some(b) = p["boost_from_average"].as_bool() {
+                m = m.with_boost_from_average(b);
+            }
             let f = m.fit_with_eval(&x, &y, &opts).unwrap();
             worst(
                 f.predict(&x_test).unwrap(),

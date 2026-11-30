@@ -6,6 +6,14 @@ All notable changes to anofox-ml are recorded here. The format is loosely based 
 
 ## [Unreleased]
 
+### LightGBM: boost_from_average (#295)
+
+- `LgbmRegressor::boost_from_average` (registry parameter, Python
+  `LGBMRegressor(boost_from_average=)`): `false` starts boosting from a raw
+  score of 0 instead of the objective's average, as LightGBM's
+  `boost_from_average = false` (the M5 winners' Tweedie setting). It applies
+  to every objective, L1 and quantile included, as in LightGBM 4.7.
+
 ### Perpetual: mean-scale predictions and feature importances (#293)
 
 - **Breaking:** `FittedPerpetualRegressor::predict` (and the registry's

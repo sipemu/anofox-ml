@@ -194,6 +194,15 @@ def generate():
         add(f"categorical_many_{ncat}_{iters}", "regressor", dict(cat_base, n_estimators=iters),
             yd, fit_kw=dict(categorical_feature=[4]), extra={"categorical": [4]}, X=Xd,
             X_test=Xd[::7])
+    # boost_from_average=False starts from a raw score of 0 (the M5 winners'
+    # Tweedie setting; DataZooDE/anofox-ml#108). These cases draw no random
+    # numbers, so the cases above are unchanged.
+    nba = dict(base, boost_from_average=False)
+    add("tweedie_no_boost_from_average", "regressor",
+        dict(nba, objective="tweedie", tweedie_variance_power=1.1), y_tweedie)
+    add("regression_no_boost_from_average", "regressor", nba, y_reg)
+    add("regression_l1_no_boost_from_average", "regressor",
+        dict(nba, objective="regression_l1"), targets["regression_l1"])
     return out
 
 
