@@ -43,7 +43,7 @@ Add anofox-ml to your project:
 
 ```toml
 [dependencies]
-anofox-ml = "0.7"
+anofox-ml = "0.8"
 ndarray = "0.16"
 ```
 
